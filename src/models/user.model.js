@@ -32,7 +32,7 @@ const UserSchema = new mongoose.Schema(
     gst_number: { type: String, default: "", trim: true },
     role: {
       type: String,
-      enum: ["SuperAdmin", "Admin", "User", "Vendor"],
+      enum: ["Owner", "SuperAdmin", "User", "Vendor"],
       default: "User",
       index: true,
     },

@@ -76,6 +76,12 @@ export const uploadVendorProfilePicture = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
 }).single("profile_picture");
 
+export const uploadOwnerProfilePicture = multer({
+  storage: createStorage("owner"),
+  fileFilter,
+  limits: { fileSize: 5 * 1024 * 1024 },
+}).single("profile_picture");
+
 export const uploadBannerImage = multer({
   storage: createStorage("banners"),
   fileFilter,

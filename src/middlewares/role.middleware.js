@@ -1,4 +1,5 @@
 export const ROLES = {
+  OWNER: "Owner",
   SUPER_ADMIN: "SuperAdmin",
   USER: "User",
   VENDOR: "Vendor",
@@ -31,4 +32,3 @@ export const authorizeRoles = (...allowedRoles) => {
 };
 
 export default authorizeRoles;
-

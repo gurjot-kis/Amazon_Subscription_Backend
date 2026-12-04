@@ -45,7 +45,7 @@ const createStorage = (subfolder) =>
 export const uploadProductImages = multer({
   storage: createStorage("products"),
   fileFilter,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB per file
+  limits: { fileSize: 5 * 1024 * 1024 },
 }).any();
 // .fields([
 //   { name: "mainImage", maxCount: 1 },
@@ -55,19 +55,19 @@ export const uploadProductImages = multer({
 export const uploadCategoryImage = multer({
   storage: createStorage("categories"),
   fileFilter,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB per file
+  limits: { fileSize: 5 * 1024 * 1024 },
 }).single("category_image");
 
 export const uploadSubCategoryImage = multer({
   storage: createStorage("sub-categories"),
   fileFilter,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB per file
+  limits: { fileSize: 5 * 1024 * 1024 },
 }).single("sub_category_image");
 
 export const uploadAdminProfilePicture = multer({
   storage: createStorage("admin"),
   fileFilter,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB per file
+  limits: { fileSize: 5 * 1024 * 1024 },
 }).single("profile_picture");
 
 export const uploadVendorProfilePicture = multer({
@@ -85,13 +85,13 @@ export const uploadOwnerProfilePicture = multer({
 export const uploadBannerImage = multer({
   storage: createStorage("banners"),
   fileFilter,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB per file
+  limits: { fileSize: 5 * 1024 * 1024 },
 }).single("banner_image");
 
 export const uploadWarehouseImage = multer({
   storage: createStorage("warehouses"),
   fileFilter,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB per file
+  limits: { fileSize: 5 * 1024 * 1024 },
 }).single("warehouse_image");
 
 export const uploadStoreImages = multer({
@@ -114,6 +114,12 @@ export const uploadCouponImage = multer({
   fileFilter,
   limits: { fileSize: 5 * 1024 * 1024 },
 }).single("coupon_image");
+
+export const uploadPackageIcons = multer({
+  storage: createStorage("packages"),
+  fileFilter,
+  limits: { fileSize: 5 * 1024 * 1024 },
+}).any();
 
 const ensureDir = (dirPath) => {
   if (!fs.existsSync(dirPath)) {

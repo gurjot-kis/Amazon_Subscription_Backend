@@ -177,7 +177,16 @@ export const PackageService = {
     }
 
     const parsedRecommended = parseBoolean(isRecommended);
+    const nextRecommended =
+      parsedRecommended !== undefined ? parsedRecommended : false;
     const normalizedContent = normalizeContentItems(content);
+
+    if (nextRecommended) {
+      await Package.updateMany(
+        { packageType: normalizedPackageType, isRecommended: true },
+        { $set: { isRecommended: false } },
+      ).exec();
+    }
 
     const created = await Package.create({
       name: String(name).trim(),
@@ -186,8 +195,7 @@ export const PackageService = {
       compareAtPrice: parsedCompareAtPrice,
       duration,
       packageType: normalizedPackageType,
-      isRecommended:
-        parsedRecommended !== undefined ? parsedRecommended : false,
+      isRecommended: nextRecommended,
       content: normalizedContent,
       status: normalizedStatus,
     });
@@ -283,12 +291,23 @@ export const PackageService = {
     if (pkg.compareAtPrice !== null && pkg.compareAtPrice < pkg.price) {
       throw new Error("compareAtPrice must be greater than or equal to price");
     }
-
     if (isRecommended !== undefined) {
       const parsedRecommended = parseBoolean(isRecommended);
       if (parsedRecommended === undefined) {
         throw new Error("isRecommended must be a boolean");
       }
+
+      if (parsedRecommended) {
+        await Package.updateMany(
+          {
+            _id: { $ne: pkg._id },
+            packageType: pkg.packageType,
+            isRecommended: true,
+          },
+          { $set: { isRecommended: false } },
+        ).exec();
+      }
+
       pkg.isRecommended = parsedRecommended;
     }
 

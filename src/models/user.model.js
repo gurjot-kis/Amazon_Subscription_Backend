@@ -65,6 +65,26 @@ const UserSchema = new mongoose.Schema(
     deletedAt: { type: Date, default: null },
     isDeleted: { type: Boolean, default: false, index: true },
 
+    isSubscribed: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    subscriptionExpiresAt: {
+      type: Date,
+      default: null,
+    },
+    activePackageId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Package",
+      default: null,
+    },
+    activeSubscriptionPaymentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "SubscriptionPayment",
+      default: null,
+    },
+
     emailChangeOtp: { type: String, default: null },
     emailChangeOtpExpiry: { type: Date, default: null },
     pendingEmail: { type: String, default: null },

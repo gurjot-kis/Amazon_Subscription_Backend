@@ -50,7 +50,7 @@ export const PlanDurationService = {
 
     const [durations, total] = await Promise.all([
       PlanDuration.find(filter)
-        .sort({ createdAt: -1 })
+        .sort({ totalDays: 1 })
         .skip(skip)
         .limit(parsedLimit)
         .lean()

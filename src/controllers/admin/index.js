@@ -10,6 +10,7 @@ import CouponController from "./coupon.controller.js";
 import FaqController from "./faq.controller.js";
 import WalletSettingsController from "./wallet-settings.controller.js";
 import OrderController from "./order.controller.js";
+import SubscriptionController from "./subscription.controller.js";
 
 export {
   CategoryController,
@@ -24,4 +25,5 @@ export {
   FaqController,
   WalletSettingsController,
   OrderController,
+  SubscriptionController,
 };

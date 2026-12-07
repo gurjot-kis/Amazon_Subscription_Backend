@@ -15,6 +15,7 @@ const ALLOWED_MIME_TYPES = [
   "image/webp",
   "image/gif",
   "image/avif",
+  "image/svg+xml",
 ];
 
 const fileFilter = (_req, file, cb) => {
@@ -22,7 +23,9 @@ const fileFilter = (_req, file, cb) => {
     cb(null, true);
   } else {
     cb(
-      new Error("Only image files (jpeg, png, webp, gif, avif) are allowed"),
+      new Error(
+        "Only image files (jpeg, png, webp, gif, avif, svg) are allowed",
+      ),
       false,
     );
   }

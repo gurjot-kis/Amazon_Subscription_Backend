@@ -16,4 +16,7 @@ router.get("/payments", SubscriptionController.listMySubscriptionPayments);
 router.post("/create-order", SubscriptionController.createSubscriptionOrder);
 router.post("/verify", SubscriptionController.verifySubscriptionPayment);
 
+// Activate free trial plan
+router.post("/activate-free", SubscriptionController.activateFreeTrial);
+
 export default router;

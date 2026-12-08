@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import User from "../models/user.model.js";
+import SubscriptionPayment from "../models/subscriptionPayment.model.js";
 import { sendEmail } from "../utils/email.js";
 import { sendTwilioSms } from "../utils/twilio-sms.js";
 import { assertUserCanLogin, mapUserStatus } from "../utils/user-status.js";
@@ -63,7 +64,21 @@ const phoneToE164 = (rawPhone, rawCountryCode) => {
   return `+${d}`;
 };
 
-const buildAuthResponseData = (user, token) => {
+const buildAuthResponseData = async (user, token) => {
+  let subscription = null;
+
+  // Subscription is applicable to Admin accounts
+  if (user.role === "SuperAdmin") {
+    subscription = await SubscriptionPayment.findOne({
+      user_id: user._id,
+      status: "paid",
+      period_end: { $gt: new Date() },
+    })
+      .sort({ period_end: -1 })
+      .select("_id package_id period_end")
+      .lean();
+  }
+
   return {
     _id: user._id.toString(),
     user_id: user.user_id,
@@ -76,6 +91,16 @@ const buildAuthResponseData = (user, token) => {
     profilePicture: user.profilePicture || "",
     token,
     store_id: user?.active_store_id ? String(user.active_store_id) : "",
+
+    // Subscription Details
+    isSubscribed: !!subscription,
+    subscriptionExpiresAt: subscription?.period_end || null,
+    activePackageId: subscription?.package_id
+      ? String(subscription.package_id)
+      : null,
+    activeSubscriptionPaymentId: subscription?._id
+      ? String(subscription._id)
+      : null,
   };
 };
 

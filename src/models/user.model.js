@@ -36,6 +36,12 @@ const UserSchema = new mongoose.Schema(
       default: "User",
       index: true,
     },
+    admin_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: false,
+      index: true,
+    },
     status: {
       type: Number,
       enum: [0, 1],

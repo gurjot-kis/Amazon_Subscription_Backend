@@ -4,6 +4,8 @@ import { mapUserStatus, parseUserStatus } from "../utils/user-status.js";
 import validateObjectId from "../utils/validate-object-id.js";
 import { toObjectId } from "../utils/object-id.js";
 import sendEmail from "../utils/email.js";
+import { resolveAdminScope } from "../helpers/admin-scope.helper.js";
+import { findScopedVendor } from "../utils/scoped-user.js";
 
 const DEFAULT_COUNTRY_CODE = "+91";
 
@@ -39,7 +41,11 @@ const getSuperAdminEmails = async () => {
   return [...new Set(emails)];
 };
 
-const sendVendorRegisteredEmail = async ({ vendor, plainPassword }) => {
+const sendVendorRegisteredEmail = async ({
+  vendor,
+  plainPassword,
+  addedBy,
+}) => {
   try {
     const bcc = await getSuperAdminEmails();
     const name = escapeHtml(vendor.name);
@@ -47,6 +53,8 @@ const sendVendorRegisteredEmail = async ({ vendor, plainPassword }) => {
     const phone = vendor.phone
       ? `${escapeHtml(vendor.countryCode || DEFAULT_COUNTRY_CODE)} ${escapeHtml(vendor.phone)}`
       : "-";
+    const addedByText = addedBy?.name ? addedBy.name : null;
+    const addedByHtml = addedByText ? escapeHtml(addedByText) : null;
 
     await sendEmail({
       to: vendor.email,
@@ -55,7 +63,8 @@ const sendVendorRegisteredEmail = async ({ vendor, plainPassword }) => {
       text:
         `Hello ${vendor.name},\n\n` +
         `Your vendor account has been created by the administrator.\n\n` +
-        `Email: ${vendor.email}\nPassword: ${plainPassword}\n\n` +
+        `Email: ${vendor.email}\nPassword: ${plainPassword}\n` +
+        (addedByText ? `Added By: ${addedByText}\n\n` : `\n`) +
         `Please log in and change your password.`,
       html: `
         <div style="font-family:Arial,sans-serif;max-width:560px">
@@ -65,6 +74,7 @@ const sendVendorRegisteredEmail = async ({ vendor, plainPassword }) => {
             <tr><td><b>Email</b></td><td>${email}</td></tr>
             <tr><td><b>Phone</b></td><td>${phone}</td></tr>
             <tr><td><b>Password</b></td><td>${escapeHtml(plainPassword)}</td></tr>
+            ${addedByHtml ? `<tr><td><b>Added By</b></td><td>${addedByHtml}</td></tr>` : ""}
           </table>
           <p>Please log in and change your password immediately.</p>
         </div>`,
@@ -76,6 +86,7 @@ const sendVendorRegisteredEmail = async ({ vendor, plainPassword }) => {
 
 const buildVendorResponse = (v) => ({
   _id: v._id,
+  admin_id: v.admin_id || null,
   fullName: v.name,
   email: v.email,
   countryCode: v.countryCode || DEFAULT_COUNTRY_CODE,
@@ -105,6 +116,7 @@ export const VendorService = {
     status,
     category,
     isVendorVerified,
+    admin_id,
     sortBy = "createdAt",
     sortOrder = "desc",
   } = {}) => {
@@ -112,7 +124,15 @@ export const VendorService = {
     const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
     const skip = (parsedPage - 1) * parsedLimit;
 
-    const filter = { role: "Vendor" };
+    const { adminObjectId } = await resolveAdminScope({
+      admin_id,
+      required: true,
+    });
+
+    const filter = {
+      role: "Vendor",
+      admin_id: adminObjectId,
+    };
 
     if (search && String(search).trim()) {
       const regex = new RegExp(String(search).trim(), "i");
@@ -144,24 +164,10 @@ export const VendorService = {
 
     const [vendors, total] = await Promise.all([
       User.aggregate([
-        {
-          $match: filter,
-        },
-
-        {
-          $sort: {
-            [sortField]: sortDir,
-          },
-        },
-
-        {
-          $skip: skip,
-        },
-
-        {
-          $limit: parsedLimit,
-        },
-
+        { $match: filter },
+        { $sort: { [sortField]: sortDir } },
+        { $skip: skip },
+        { $limit: parsedLimit },
         {
           $project: {
             passwordHash: 0,
@@ -174,7 +180,6 @@ export const VendorService = {
           },
         },
       ]),
-
       User.countDocuments(filter),
     ]);
 
@@ -191,21 +196,17 @@ export const VendorService = {
     };
   },
 
-  getVendorById: async ({ user_id }) => {
-    toObjectId(user_id);
-
-    const vendor = await User.findOne({
-      _id: user_id,
-      role: "Vendor",
-    })
-      .select("user_id name email countryCode phone address createdAt")
-      .lean()
-      .exec();
-
-    if (!vendor) throw new Error("Vendor not found");
+  getVendorById: async ({ user_id, admin_id }) => {
+    const vendor = await findScopedVendor({
+      user_id,
+      admin_id,
+      lean: true,
+      select: "user_id name email countryCode phone address admin_id createdAt",
+    });
 
     return {
       _id: vendor._id,
+      admin_id: vendor.admin_id || null,
       fullName: vendor.name,
       email: vendor.email,
       countryCode: vendor.countryCode || DEFAULT_COUNTRY_CODE,
@@ -222,6 +223,7 @@ export const VendorService = {
     countryCode,
     phone,
     address,
+    admin_id,
   }) => {
     if (!fullName || !email || !password) {
       throw new Error("fullName, email, and password are required");
@@ -230,6 +232,11 @@ export const VendorService = {
     const normalizedEmail = normalizeEmail(email);
     const existing = await User.findOne({ email: normalizedEmail }).exec();
     if (existing) throw new Error("User already exists with this email");
+
+    const { adminObjectId, adminUser } = await resolveAdminScope({
+      admin_id,
+      required: true,
+    });
 
     const passwordHash = await bcrypt.hash(String(password), 10);
 
@@ -240,11 +247,16 @@ export const VendorService = {
       phone: phone ? String(phone).trim() : "",
       address: address ? String(address).trim() : "",
       role: "Vendor",
+      admin_id: adminObjectId,
       passwordHash,
       isVendorVerified: false,
     });
 
-    sendVendorRegisteredEmail({ vendor, plainPassword: String(password) });
+    sendVendorRegisteredEmail({
+      vendor,
+      plainPassword: String(password),
+      addedBy: adminUser ? { _id: adminUser._id, name: adminUser.name } : null,
+    });
 
     return buildVendorResponse(vendor);
   },
@@ -257,16 +269,12 @@ export const VendorService = {
     countryCode,
     phone,
     address,
+    admin_id,
   }) => {
     validateObjectId(user_id);
     if (!fullName || !email) throw new Error("fullName and email are required");
 
-    const vendor = await User.findOne({
-      _id: user_id,
-      role: "Vendor",
-    }).exec();
-
-    if (!vendor) throw new Error("Vendor not found");
+    const vendor = await findScopedVendor({ user_id, admin_id });
 
     const normalizedEmail = normalizeEmail(email);
     const duplicate = await User.findOne({
@@ -281,7 +289,6 @@ export const VendorService = {
     if (password) vendor.passwordHash = await bcrypt.hash(String(password), 10);
     if (countryCode !== undefined)
       vendor.countryCode = normalizeCountryCode(countryCode);
-
     if (phone !== undefined) vendor.phone = String(phone).trim();
     if (address !== undefined) vendor.address = String(address).trim();
 
@@ -289,50 +296,37 @@ export const VendorService = {
     return buildVendorResponse(vendor);
   },
 
-  updateVendorStatus: async ({ user_id, status }) => {
-    toObjectId(user_id);
-
-    const vendor = await User.findOne({
-      _id: user_id,
-      role: "Vendor",
-    }).exec();
-
-    if (!vendor) throw new Error("Vendor not found");
-
+  updateVendorStatus: async ({ user_id, admin_id }) => {
+    const vendor = await findScopedVendor({ user_id, admin_id });
     vendor.status = Number(vendor.status) === 0 ? 1 : 0;
-
     await vendor.save();
     return buildVendorResponse(vendor);
   },
 
-  updateVendorVerification: async ({ user_id }) => {
-    toObjectId(user_id);
-
-    const vendor = await User.findOne({
-      _id: user_id,
-      role: "Vendor",
-    }).exec();
-
-    if (!vendor) throw new Error("Vendor not found");
-
+  updateVendorVerification: async ({ user_id, admin_id }) => {
+    const vendor = await findScopedVendor({ user_id, admin_id });
     vendor.isVendorVerified = !vendor.isVendorVerified;
-
     await vendor.save();
     return buildVendorResponse(vendor);
   },
 
-  deleteVendor: async ({ user_id }) => {
-    toObjectId(user_id);
+  deleteVendor: async ({ user_id, admin_id }) => {
+    const vendor = await findScopedVendor({ user_id, admin_id });
+    await User.deleteOne({ _id: vendor._id });
+    return { _id: vendor._id };
+  },
 
-    const vendor = await User.findOne({
-      _id: user_id,
+  getActiveVendors: async ({ admin_id } = {}) => {
+    const filter = {
       role: "Vendor",
-    }).exec();
+      status: 1,
+    };
 
-    if (!vendor) throw new Error("Vendor not found");
+    if (admin_id) {
+      filter.admin_id = toObjectId(admin_id);
+    }
 
-    await User.deleteOne({ _id: user_id });
-    return { _id: user_id };
+    return User.find(filter).select("_id name").sort({ name: 1 }).lean().exec();
   },
 
   getProfile: async ({ user_id }) => {
@@ -444,19 +438,6 @@ export const VendorService = {
     await vendor.save();
 
     return buildVendorResponse(vendor);
-  },
-
-  getActiveVendors: async () => {
-    const vendors = await User.find({
-      role: "Vendor",
-      status: 1,
-    })
-      .select("_id name")
-      .sort({ name: 1 })
-      .lean()
-      .exec();
-
-    return vendors;
   },
 };
 

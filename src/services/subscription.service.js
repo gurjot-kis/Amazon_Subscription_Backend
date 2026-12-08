@@ -488,6 +488,101 @@ export const SubscriptionService = {
       pagination: buildPagination(total, pagination),
     };
   },
+
+  activateFreeTrial: async ({ user_id, package_id }) => {
+    const userId = toObjectId(user_id, "user_id");
+    const packageId = toObjectId(package_id, "package_id");
+
+    const pkg = await Package.findOne({
+      _id: packageId,
+      packageType: "admin",
+      status: "active",
+    })
+      .populate("duration")
+      .lean()
+      .exec();
+
+    if (!pkg) {
+      throw new AppError(404, "Active admin package not found");
+    }
+
+    if (!pkg.duration) {
+      throw new AppError(400, "Package duration is missing");
+    }
+
+    if (Number(pkg.price) > 0) {
+      throw new AppError(400, "Selected package is not a free trial plan");
+    }
+
+    return runInTransaction(async (session) => {
+      const userDoc = await User.findById(userId).session(session).exec();
+
+      if (!userDoc) {
+        throw new AppError(404, "Admin user not found");
+      }
+
+      const now = new Date();
+      const baseStart =
+        userDoc.isSubscribed &&
+        userDoc.subscriptionExpiresAt &&
+        new Date(userDoc.subscriptionExpiresAt) > now
+          ? new Date(userDoc.subscriptionExpiresAt)
+          : now;
+
+      const periodEnd = calculatePeriodEnd(baseStart, pkg.duration);
+
+      const [subPayment] = await SubscriptionPayment.create(
+        [
+          {
+            user_id: userId,
+            package_id: pkg._id,
+            duration_id: pkg.duration._id,
+            amount: 0,
+            currency: "INR",
+            status: "paid",
+            period_start: baseStart,
+            period_end: periodEnd,
+            paid_at: now,
+            expires_at: periodEnd,
+            gateway: {
+              provider: "free_trial",
+              order_ref: null,
+              payment_ref: null,
+              method: "free_trial",
+              signature: null,
+              last_event_id: null,
+              error_code: null,
+            },
+          },
+        ],
+        { session },
+      );
+
+      userDoc.isSubscribed = true;
+      userDoc.subscriptionExpiresAt = periodEnd;
+      userDoc.activePackageId = pkg._id;
+      userDoc.activeSubscriptionPaymentId = subPayment._id;
+      await userDoc.save({ session });
+
+      const populatedPayment = await SubscriptionPayment.findById(
+        subPayment._id,
+      )
+        .populate("package_id", "name plan price packageType")
+        .populate(
+          "duration_id",
+          "label type years months days totalMonths totalDays",
+        )
+        .session(session)
+        .lean()
+        .exec();
+
+      return {
+        payment: mapSubscriptionPayment(populatedPayment),
+        isSubscribed: true,
+        subscriptionExpiresAt: periodEnd,
+      };
+    });
+  },
 };
 
 export default SubscriptionService;

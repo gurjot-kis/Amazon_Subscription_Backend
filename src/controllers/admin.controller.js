@@ -73,7 +73,7 @@ export const AdminController = {
 
   getDashboardData: async (req, res) => {
     try {
-      const data = await AdminService.getDashboardData();
+      const data = await AdminService.getDashboardData(req.user._id);
 
       return sendSuccess(res, {
         message: "Dashboard data fetched successfully",

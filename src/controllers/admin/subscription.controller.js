@@ -116,6 +116,23 @@ export const SubscriptionController = {
       );
     }
   },
+
+  activateFreeTrial: async (req, res) => {
+    try {
+      const { package_id } = req.body || {};
+      const data = await SubscriptionService.activateFreeTrial({
+        user_id: req.user._id,
+        package_id,
+      });
+
+      return sendSuccess(res, {
+        message: "Free trial activated successfully",
+        data,
+      });
+    } catch (err) {
+      return handleSubscriptionError(res, err, "Unable to activate free trial");
+    }
+  },
 };
 
 export default SubscriptionController;

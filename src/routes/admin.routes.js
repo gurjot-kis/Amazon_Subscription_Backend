@@ -20,6 +20,11 @@ router
     AdminController.updateProfile,
   );
 
-router.get("/dashboard", AdminController.getDashboardData);
+router.get(
+  "/dashboard",
+  authMiddleware,
+  authorizeRoles(ROLES.SUPER_ADMIN),
+  AdminController.getDashboardData,
+);
 
 export default router;

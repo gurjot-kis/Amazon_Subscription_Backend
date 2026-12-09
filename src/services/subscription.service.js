@@ -10,6 +10,11 @@ import { runInTransaction } from "../utils/transaction.js";
 import { buildPagination, parsePagination } from "./pagination.service.js";
 import { RazorpayService } from "./razorpay.service.js";
 
+const escapeRegex = (value) =>
+  String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const MANUAL_PAYMENT_METHODS = ["cash", "upi", "bank_transfer", "cheque"];
+
 const calculatePeriodEnd = (startDate, durationDoc) => {
   const end = new Date(startDate.getTime());
   const years = Number(durationDoc?.years) || 0;
@@ -167,6 +172,47 @@ const markSubscriptionPaid = async ({
     return { payment: populated, changed: true };
   });
 };
+
+const normalizeTransactionId = (value) => {
+  if (value === undefined || value === null) return null;
+  const txn = String(value).trim();
+  if (!txn) return null;
+  if (txn.length > 100) {
+    throw new AppError(400, "transaction_id must be at most 100 characters");
+  }
+  return txn;
+};
+
+const normalizeManualMethod = (value) => {
+  if (value === undefined || value === null || !String(value).trim()) {
+    return "cash";
+  }
+  const method = String(value).trim().toLowerCase();
+  if (!MANUAL_PAYMENT_METHODS.includes(method)) {
+    throw new AppError(
+      400,
+      `method must be one of: ${MANUAL_PAYMENT_METHODS.join(", ")}`,
+    );
+  }
+  return method;
+};
+
+const assertTransactionIdFree = async (txn, excludePaymentId = null) => {
+  const filter = { "gateway.payment_ref": txn };
+  if (excludePaymentId) filter._id = { $ne: excludePaymentId };
+  const clash = await SubscriptionPayment.exists(filter);
+  if (clash) {
+    throw new AppError(409, "This transaction id is already used");
+  }
+};
+
+const populatePayment = (query) =>
+  query
+    .populate("package_id", "name plan price packageType")
+    .populate(
+      "duration_id",
+      "label type years months days totalMonths totalDays",
+    );
 
 export const SubscriptionService = {
   getAdminPackages: async () => {
@@ -582,6 +628,282 @@ export const SubscriptionService = {
         subscriptionExpiresAt: periodEnd,
       };
     });
+  },
+
+  // owner services
+  listAdminSubscriptions: async ({ search, page, limit }) => {
+    const pagination = parsePagination({ page, limit });
+
+    const pipeline = [
+      {
+        $match: {
+          role: "SuperAdmin",
+          isDeleted: { $ne: true },
+        },
+      },
+      {
+        $lookup: {
+          from: Package.collection.name,
+          localField: "activePackageId",
+          foreignField: "_id",
+          as: "pkg",
+        },
+      },
+      { $unwind: { path: "$pkg", preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: SubscriptionPayment.collection.name,
+          localField: "activeSubscriptionPaymentId",
+          foreignField: "_id",
+          as: "payment",
+        },
+      },
+      { $unwind: { path: "$payment", preserveNullAndEmptyArrays: true } },
+    ];
+
+    const term = search && String(search).trim();
+    if (term) {
+      const regex = new RegExp(escapeRegex(term), "i");
+      pipeline.push({
+        $match: { $or: [{ name: regex }, { "pkg.name": regex }] },
+      });
+    }
+
+    pipeline.push(
+      // Admins with payments first (latest paid first), the rest after
+      { $sort: { "payment.paid_at": -1, createdAt: -1, _id: -1 } },
+      {
+        $facet: {
+          data: [
+            { $skip: pagination.skip },
+            { $limit: pagination.limit },
+            {
+              $project: {
+                _id: 1,
+                name: 1,
+                profilePicture: 1,
+                avatar: 1,
+                isSubscribed: 1,
+                subscriptionExpiresAt: 1,
+                plan_id: "$pkg._id",
+                plan_name: "$pkg.name",
+                plan_price: "$pkg.price",
+                payment_id: "$payment._id",
+                payment_status: "$payment.status",
+                amount_paid: "$payment.amount",
+                currency: "$payment.currency",
+                paid_at: "$payment.paid_at",
+                period_start: "$payment.period_start",
+                period_end: "$payment.period_end",
+                order_id: "$payment.gateway.order_ref",
+                method: "$payment.gateway.method",
+                provider: "$payment.gateway.provider",
+                payment_ref: "$payment.gateway.payment_ref",
+              },
+            },
+          ],
+          total: [{ $count: "count" }],
+        },
+      },
+    );
+
+    const [result] = await User.aggregate(pipeline).exec();
+    const total = result?.total?.[0]?.count || 0;
+    const now = new Date();
+
+    const admins = (result?.data || []).map((row) => ({
+      _id: String(row._id),
+      admin_name: row.name,
+      profile_image: row.profilePicture || row.avatar || "",
+      is_active: Boolean(
+        row.isSubscribed &&
+        row.subscriptionExpiresAt &&
+        new Date(row.subscriptionExpiresAt) > now,
+      ),
+      subscription_expires_at: row.subscriptionExpiresAt || null,
+      plan: row.plan_id
+        ? {
+            _id: String(row.plan_id),
+            name: row.plan_name,
+            price: row.plan_price,
+          }
+        : null,
+      payment: row.payment_id
+        ? {
+            _id: String(row.payment_id),
+            status: row.payment_status,
+            amount: row.amount_paid,
+            currency: row.currency,
+            provider: row.provider || null,
+            order_id: row.order_id || null,
+            method: row.method || null,
+            paid_at: row.paid_at || null,
+            payment_ref: row.payment_ref || null,
+            period_start: row.period_start || null,
+            period_end: row.period_end || null,
+          }
+        : null,
+    }));
+
+    return {
+      admins,
+      pagination: buildPagination(total, pagination),
+    };
+  },
+
+  activateManualSubscription: async ({
+    admin_id,
+    package_id,
+    transaction_id,
+    method,
+  }) => {
+    const adminId = toObjectId(admin_id, "admin_id");
+    const packageId = toObjectId(package_id, "package_id");
+    const txn = normalizeTransactionId(transaction_id);
+    const paymentMethod = normalizeManualMethod(method);
+
+    const pkg = await Package.findOne({
+      _id: packageId,
+      packageType: "admin",
+      status: "active",
+    })
+      .populate("duration")
+      .lean()
+      .exec();
+
+    if (!pkg) {
+      throw new AppError(404, "Active admin package not found");
+    }
+    if (!pkg.duration) {
+      throw new AppError(400, "Package duration is missing");
+    }
+
+    if (txn) await assertTransactionIdFree(txn);
+
+    try {
+      return await runInTransaction(async (session) => {
+        const userDoc = await User.findOne({
+          _id: adminId,
+          role: "SuperAdmin",
+          isDeleted: { $ne: true },
+        })
+          .session(session)
+          .exec();
+
+        if (!userDoc) {
+          throw new AppError(404, "Admin user not found");
+        }
+
+        const now = new Date();
+        // Extend from current expiry if still active, otherwise start now
+        const baseStart =
+          userDoc.isSubscribed &&
+          userDoc.subscriptionExpiresAt &&
+          new Date(userDoc.subscriptionExpiresAt) > now
+            ? new Date(userDoc.subscriptionExpiresAt)
+            : now;
+
+        const periodEnd = calculatePeriodEnd(baseStart, pkg.duration);
+
+        const [subPayment] = await SubscriptionPayment.create(
+          [
+            {
+              user_id: adminId,
+              package_id: pkg._id,
+              duration_id: pkg.duration._id,
+              amount: pkg.price,
+              currency: "INR",
+              status: "paid",
+              period_start: baseStart,
+              period_end: periodEnd,
+              paid_at: now,
+              expires_at: periodEnd,
+              gateway: {
+                provider: "manual",
+                order_ref: null,
+                payment_ref: txn,
+                method: paymentMethod,
+                signature: null,
+                last_event_id: null,
+                error_code: null,
+              },
+            },
+          ],
+          { session },
+        );
+
+        userDoc.isSubscribed = true;
+        userDoc.subscriptionExpiresAt = periodEnd;
+        userDoc.activePackageId = pkg._id;
+        userDoc.activeSubscriptionPaymentId = subPayment._id;
+        await userDoc.save({ session });
+
+        const populated = await populatePayment(
+          SubscriptionPayment.findById(subPayment._id),
+        )
+          .session(session)
+          .lean()
+          .exec();
+
+        return {
+          payment: mapSubscriptionPayment(populated),
+          isSubscribed: true,
+          subscriptionExpiresAt: periodEnd,
+        };
+      });
+    } catch (error) {
+      if (error?.code === 11000) {
+        throw new AppError(409, "This transaction id is already used");
+      }
+      throw error;
+    }
+  },
+
+  updateManualTransactionId: async ({ payment_id, transaction_id }) => {
+    const paymentId = toObjectId(payment_id, "payment_id");
+    const txn = normalizeTransactionId(transaction_id);
+
+    if (!txn) {
+      throw new AppError(400, "transaction_id is required");
+    }
+
+    const existing = await SubscriptionPayment.findById(paymentId)
+      .select("status gateway")
+      .lean()
+      .exec();
+
+    if (!existing) {
+      throw new AppError(404, "Subscription payment not found");
+    }
+
+    if (existing.gateway?.provider !== "manual" || existing.status !== "paid") {
+      throw new AppError(
+        409,
+        "Transaction id can only be updated for manual payments",
+      );
+    }
+
+    await assertTransactionIdFree(txn, paymentId);
+
+    try {
+      await SubscriptionPayment.updateOne(
+        { _id: paymentId },
+        { $set: { "gateway.payment_ref": txn } },
+      ).exec();
+    } catch (error) {
+      if (error?.code === 11000) {
+        throw new AppError(409, "This transaction id is already used");
+      }
+      throw error;
+    }
+
+    const updated = await populatePayment(
+      SubscriptionPayment.findById(paymentId),
+    )
+      .lean()
+      .exec();
+
+    return { payment: mapSubscriptionPayment(updated) };
   },
 };
 

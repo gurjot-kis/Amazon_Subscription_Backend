@@ -7,6 +7,14 @@ const CategorySchema = new mongoose.Schema(
       ref: "Category",
       default: null,
     },
+
+    admin_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
+    },
+
     name: {
       type: String,
       required: true,
@@ -55,10 +63,9 @@ const CategorySchema = new mongoose.Schema(
   { timestamps: true, versionKey: false },
 );
 
-CategorySchema.index({ parent_id: 1, name: 1 }, { unique: true });
-CategorySchema.index({ category_type: 1 });
-CategorySchema.index({ parent_id: 1, display_order: 1 });
-CategorySchema.index({ status: 1, is_featured: 1 });
+CategorySchema.index({ admin_id: 1, parent_id: 1, name: 1 }, { unique: true });
+CategorySchema.index({ admin_id: 1, status: 1 });
+CategorySchema.index({ admin_id: 1, parent_id: 1, display_order: 1 });
 
 const Category = mongoose.model("Category", CategorySchema);
 

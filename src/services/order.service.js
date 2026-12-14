@@ -6,6 +6,7 @@ import ProductVariant from "../models/productVariant.model.js";
 import Address from "../models/address.model.js";
 import User from "../models/user.model.js";
 import Store from "../models/store.model.js";
+import Payment from "../models/payment.model.js";
 import { AppError } from "../utils/AppError.js";
 import { toObjectId, isObjectIdLike } from "../utils/object-id.js";
 import { getCartSettings } from "./cart.service.js";
@@ -15,6 +16,7 @@ import { notifyStatusChange } from "./order-notification.service.js";
 import WalletService from "./wallet.service.js";
 import CouponService from "./coupon.service.js";
 import NotificationService from "./notification.service.js";
+import RazorpayService from "./razorpay.service.js";
 
 const ORDER_STATUSES = [
   "payment_pending",
@@ -787,6 +789,131 @@ export const OrderService = {
 
     if (result) notifyOrder(result, "cancelled");
     return Boolean(result);
+  },
+
+  cancelPendingOrderOnCartChange: async ({ user_id, store_id, order_id }) => {
+    const userId = toObjectId(user_id, "user_id");
+    const storeId = toObjectId(store_id, "store_id");
+    const orderId = toObjectId(order_id, "order_id");
+
+    // 1. Order must exist and belong to this user/store.
+    const existing = await Order.findOne({
+      _id: orderId,
+      user_id: userId,
+      store_id: storeId,
+    })
+      .select("status")
+      .lean()
+      .exec();
+    if (!existing) throw new AppError(404, "Order not found");
+
+    if (existing.status === "cancelled") {
+      return {
+        cancelled: false,
+        reason: "ALREADY_CANCELLED",
+        order_id: String(orderId),
+      };
+    }
+    if (existing.status !== "payment_pending") {
+      throw new AppError(409, "Order is no longer awaiting payment");
+    }
+
+    // 2. Cart must have items, otherwise the user changed nothing.
+    const cart = await Cart.findOne({ user_id: userId, store_id: storeId })
+      .select("items")
+      .lean()
+      .exec();
+    if (!cart || !cart.items?.length) {
+      return {
+        cancelled: false,
+        reason: "CART_UNCHANGED",
+        order_id: String(orderId),
+      };
+    }
+
+    // 3. Make sure the customer did not actually pay (verify may not have
+    //    reached us). Done outside the transaction (network call).
+    const payment = await Payment.findOne({
+      order_id: orderId,
+      status: "pending",
+    })
+      .sort({ createdAt: -1 })
+      .lean()
+      .exec();
+
+    if (payment?.gateway?.order_ref) {
+      let attempts;
+      try {
+        attempts = await RazorpayService.fetchOrderPayments(
+          payment.gateway.order_ref,
+        );
+      } catch (err) {
+        console.error(
+          "[order] cancel-pending razorpay check failed:",
+          err?.message,
+        );
+        throw new AppError(
+          503,
+          "Unable to verify payment status, please try again",
+        );
+      }
+
+      const captured = attempts.find(
+        (a) =>
+          a.status === "captured" &&
+          Number(a.amount) === RazorpayService.toMinorUnit(payment.amount),
+      );
+      if (captured) {
+        await PaymentService.markPaid({
+          payment_id: payment._id,
+          gateway_payment_id: captured.id,
+          method: captured.method,
+        });
+        throw new AppError(409, "Payment for this order was already received");
+      }
+    }
+
+    // 4. Cancel order + payment + stock + coupon atomically.
+    const cancelledOrder = await runInTransaction(async (session) => {
+      const cancelled = await Order.findOneAndUpdate(
+        { _id: orderId, user_id: userId, status: "payment_pending" },
+        { $set: { status: "cancelled" } },
+        { new: true, session },
+      ).exec();
+
+      // Cron / webhook got there first.
+      if (!cancelled) return null;
+
+      await PaymentService.handleOrderCancellation({
+        order_id: cancelled._id,
+        session,
+      });
+      await restoreStock(cancelled.items, session);
+      await CouponService.releaseCoupon({ order_id: cancelled._id, session });
+      return cancelled.toObject();
+    });
+
+    if (!cancelledOrder) {
+      const latest = await Order.findById(orderId)
+        .select("status")
+        .lean()
+        .exec();
+      if (latest?.status === "cancelled") {
+        return {
+          cancelled: false,
+          reason: "ALREADY_CANCELLED",
+          order_id: String(orderId),
+        };
+      }
+      throw new AppError(409, "Order is no longer awaiting payment");
+    }
+
+    // No notification: this is a silent system cancel, not a user-visible one.
+    return {
+      cancelled: true,
+      reason: "CART_UPDATED",
+      order_id: String(orderId),
+    };
   },
 
   /* --------------------------------- Admin -------------------------------- */

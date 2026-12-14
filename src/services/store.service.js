@@ -6,6 +6,7 @@ import Store from "../models/store.model.js";
 import { paginateAggregate } from "./pagination.service.js";
 import User from "../models/user.model.js";
 import Address from "../models/address.model.js";
+import { findScopedVendor } from "../utils/scoped-user.js";
 
 const DEFAULT_COUNTRY_CODE = "+91";
 const DEFAULT_DELIVERY_TIME = 30;
@@ -202,6 +203,33 @@ const parseTimings = (raw) => {
 
     return { day, is_closed, open_time: "", close_time: "" };
   });
+};
+
+// All vendor ids that belong to this admin
+const getAdminVendorIds = async (admin_id) => {
+  assertObjectId(admin_id, "admin ID");
+  return User.find({ admin_id, role: "Vendor", isDeleted: false }).distinct(
+    "_id",
+  );
+};
+
+// Throws "Store not found" if this store's vendor is not under this admin
+const assertStoreBelongsToAdmin = async (admin_id, storeId) => {
+  assertObjectId(storeId, "store ID");
+
+  const store = await Store.findById(storeId).select("vendor_id").lean();
+  if (!store) throw new Error("Store not found");
+
+  try {
+    await findScopedVendor({
+      user_id: store.vendor_id,
+      admin_id,
+      lean: true,
+      select: "_id",
+    });
+  } catch {
+    throw new Error("Store not found");
+  }
 };
 
 const paginate = (pipeline, { page, limit } = {}) =>
@@ -453,24 +481,32 @@ export const StoreService = {
 
   // ═════════════════════════ ADMIN ═════════════════════════
 
-  getAllStoresForAdmin: async ({
-    page,
-    limit,
-    search = "",
-    status = "",
-    verification_status = "",
-    vendor_id = "",
-  } = {}) => {
-    const match = {};
+  getAllStoresForAdmin: async (
+    admin_id,
+    {
+      page,
+      limit,
+      search = "",
+      status = "",
+      verification_status = "",
+      vendor_id = "",
+    } = {},
+  ) => {
+    const vendorIds = await getAdminVendorIds(admin_id);
+    const match = { vendor_id: { $in: vendorIds } };
+
+    if (vendor_id) {
+      assertObjectId(vendor_id, "vendor ID");
+      if (!vendorIds.some((v) => v.equals(vendor_id)))
+        throw new Error("Vendor not found");
+      match.vendor_id = new mongoose.Types.ObjectId(vendor_id);
+    }
+
     if (search.trim()) {
       match.store_name = { $regex: escapeRegex(search.trim()), $options: "i" };
     }
     if (status) match.status = status;
     if (verification_status) match.verification_status = verification_status;
-    if (vendor_id) {
-      assertObjectId(vendor_id, "vendor ID");
-      match.vendor_id = new mongoose.Types.ObjectId(vendor_id);
-    }
 
     return paginate(
       [
@@ -518,8 +554,25 @@ export const StoreService = {
     );
   },
 
-  getStoreByIdForAdmin: async (id) => {
-    assertObjectId(id, "store ID");
+  getVendorStoresForAdmin: async (admin_id, vendor_id) => {
+    await findScopedVendor({
+      user_id: vendor_id,
+      admin_id,
+      lean: true,
+      select: "_id",
+    });
+
+    const stores = await Store.find({ vendor_id })
+      .select("_id store_name store_logo delivery_time status")
+      .sort({ is_default: -1, store_name: 1 })
+      .collation({ locale: "en", strength: 2 })
+      .lean();
+
+    return stores.map(withStoreDefaults);
+  },
+
+  getStoreByIdForAdmin: async (admin_id, id) => {
+    await assertStoreBelongsToAdmin(admin_id, id);
     const store = await Store.findById(id)
       .populate("vendor_id", "name email countryCode phone profilePicture")
       .lean();
@@ -533,10 +586,11 @@ export const StoreService = {
   },
 
   updateVerificationStatus: async (
+    admin_id,
     id,
     { verification_status, rejection_reason },
   ) => {
-    assertObjectId(id, "store ID");
+    await assertStoreBelongsToAdmin(admin_id, id);
 
     if (!["verified", "rejected", "pending"].includes(verification_status)) {
       throw new Error(
@@ -563,8 +617,8 @@ export const StoreService = {
     return withStoreDefaults(store);
   },
 
-  updateStoreStatusByAdmin: async (id, status) => {
-    assertObjectId(id, "store ID");
+  updateStoreStatusByAdmin: async (admin_id, id, status) => {
+    await assertStoreBelongsToAdmin(admin_id, id);
     if (!["active", "inactive", "suspended"].includes(status)) {
       throw new Error("Status must be active, inactive or suspended");
     }

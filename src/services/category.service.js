@@ -2,36 +2,46 @@ import mongoose from "mongoose";
 import Category from "../models/category.model.js";
 import { paginateAggregate } from "./pagination.service.js";
 import Product from "../models/product.model.js";
+import Store from "../models/store.model.js";
+import User from "../models/user.model.js";
 
 const normalizeName = (value) => String(value).trim();
 
-export const CategoryService = {
-  createCategory: async ({
-    name,
-    category_type = "standard_commerce",
-    description,
-    category_image,
-    parent_id,
-  }) => {
-    if (!name) {
-      throw new Error("Category name is required");
-    }
+const toId = (id, label = "ID") => {
+  if (!mongoose.Types.ObjectId.isValid(id)) throw new Error(`Invalid ${label}`);
+  return new mongoose.Types.ObjectId(id);
+};
 
+export const CategoryService = {
+  createCategory: async (
+    admin_id,
+    {
+      name,
+      category_type = "standard_commerce",
+      description,
+      category_image,
+      parent_id,
+    },
+  ) => {
+    if (!name) throw new Error("Category name is required");
+    const adminId = toId(admin_id, "admin ID");
     const normalizedName = normalizeName(name);
 
     let level = 1;
     let resolvedType = category_type;
 
     if (parent_id) {
-      const parent = await Category.findById(parent_id);
-      if (!parent) {
-        throw new Error("Parent category not found");
-      }
+      const parent = await Category.findOne({
+        _id: toId(parent_id, "parent ID"),
+        admin_id: adminId,
+      });
+      if (!parent) throw new Error("Parent category not found");
       level = parent.level + 1;
       resolvedType = category_type || parent.category_type;
     }
 
     const lastCategory = await Category.findOne({
+      admin_id: adminId,
       parent_id: parent_id || null,
     })
       .sort({ display_order: -1 })
@@ -40,16 +50,17 @@ export const CategoryService = {
     const display_order = lastCategory ? lastCategory.display_order + 1 : 1;
 
     const existing = await Category.findOne({
+      admin_id: adminId,
       parent_id: parent_id || null,
       name: normalizedName,
     }).lean();
-    if (existing) {
+    if (existing)
       throw new Error(
         "Category with this name already exists under the same parent",
       );
-    }
 
-    const category = await Category.create({
+    return Category.create({
+      admin_id: adminId,
       name: normalizedName,
       category_type: resolvedType,
       description: description ? String(description).trim() : "",
@@ -58,24 +69,28 @@ export const CategoryService = {
       level,
       display_order,
     });
-    return category;
   },
 
-  getAllCategoriesForAdmin: async ({
-    page = 1,
-    limit = 10,
-    search = "",
-    filter_status = "",
-    filter_level = "",
-    filter_type = "",
-  } = {}) => {
-    const baseMatch = {};
+  getAllCategoriesForAdmin: async (
+    admin_id,
+    {
+      page = 1,
+      limit = 10,
+      search = "",
+      filter_status = "",
+      filter_level = "",
+      filter_type = "",
+    } = {},
+  ) => {
+    const adminId = toId(admin_id, "admin ID");
+
+    const baseMatch = { admin_id: adminId };
     if (search) baseMatch.name = { $regex: search, $options: "i" };
     if (filter_status) baseMatch.status = filter_status;
     if (filter_type) baseMatch.category_type = filter_type;
     if (filter_level !== "") baseMatch.level = Number(filter_level);
 
-    const maxLevelDoc = await Category.findOne()
+    const maxLevelDoc = await Category.findOne({ admin_id: adminId })
       .sort({ level: -1 })
       .select("level")
       .lean();
@@ -108,7 +123,7 @@ export const CategoryService = {
     }
 
     // ─── TREE MODE (normal browse without filters) ───────────────────
-    const rootMatch = { parent_id: null };
+    const rootMatch = { admin_id: adminId, parent_id: null };
     if (filter_status) rootMatch.status = filter_status;
 
     const { data: roots, pagination } = await paginateAggregate(
@@ -137,7 +152,9 @@ export const CategoryService = {
     }
 
     const allCategories = await Category.find(
-      filter_status ? { status: filter_status } : {},
+      filter_status
+        ? { admin_id: adminId, status: filter_status }
+        : { admin_id: adminId },
     )
       .select(
         "_id name category_type parent_id category_image description level status display_order",
@@ -180,21 +197,21 @@ export const CategoryService = {
     return { data: tree, pagination, maxLevel };
   },
 
-  getCategoryById: async (id) => {
-    const category = await Category.findById(id)
+  getCategoryById: async (admin_id, id) => {
+    const category = await Category.findOne({
+      _id: toId(id, "category ID"),
+      admin_id,
+    })
       .select(
         "_id name category_type parent_id category_image description level",
       )
       .lean();
-
-    if (!category) {
-      throw new Error("Category not found");
-    }
-
+    if (!category) throw new Error("Category not found");
     return category;
   },
 
   updateCategory: async (
+    admin_id,
     id,
     {
       name,
@@ -206,11 +223,11 @@ export const CategoryService = {
       metadata,
     },
   ) => {
-    const category = await Category.findById(id).lean();
-
-    if (!category) {
-      throw new Error("Category not found");
-    }
+    const category = await Category.findOne({
+      _id: toId(id, "category ID"),
+      admin_id,
+    }).lean();
+    if (!category) throw new Error("Category not found");
 
     const updateFields = {};
 
@@ -239,6 +256,7 @@ export const CategoryService = {
 
       const existing = await Category.findOne({
         _id: { $ne: id },
+        admin_id,
         parent_id: newParentId || null,
         name: normalizedName,
       }).lean();
@@ -291,7 +309,10 @@ export const CategoryService = {
             throw new Error("A category cannot be its own parent");
           }
 
-          const newParent = await Category.findById(normalizedNewParentId)
+          const newParent = await Category.findOne({
+            _id: normalizedNewParentId,
+            admin_id,
+          })
             .select("_id level")
             .lean();
 
@@ -305,51 +326,60 @@ export const CategoryService = {
       }
     }
 
-    const updated = await Category.findByIdAndUpdate(
-      id,
+    const updated = await Category.findOneAndUpdate(
+      { _id: id, admin_id },
       { $set: updateFields },
-      {
-        new: true,
-        runValidators: true,
-      },
+      { new: true, runValidators: true },
     ).lean();
 
     return updated;
   },
 
-  toggleCategoryStatus: async (id) => {
-    const category = await Category.findById(id).select("status").lean();
+  toggleCategoryStatus: async (admin_id, id) => {
+    const category = await Category.findOne({
+      _id: toId(id, "category ID"),
+      admin_id,
+    })
+      .select("status")
+      .lean();
     if (!category) throw new Error("Category not found");
-
     const newStatus = category.status === "active" ? "inactive" : "active";
-
-    const updated = await Category.findByIdAndUpdate(
-      id,
+    return Category.findOneAndUpdate(
+      { _id: id, admin_id },
       { $set: { status: newStatus } },
       { new: true },
     ).lean();
-
-    return updated;
   },
 
-  deleteCategory: async (id) => {
-    const category = await Category.findById(id).lean();
+  deleteCategory: async (admin_id, id) => {
+    const category = await Category.findOne({
+      _id: toId(id, "category ID"),
+      admin_id,
+    }).lean();
     if (!category) throw new Error("Category not found");
 
-    const hasChildren = await Category.exists({ parent_id: id });
-    if (hasChildren) {
+    const hasChildren = await Category.exists({ admin_id, parent_id: id });
+    if (hasChildren)
       throw new Error(
         "Cannot delete category with subcategories. Delete subcategories first.",
       );
-    }
 
-    await Category.findByIdAndDelete(id);
+    await Category.deleteOne({ _id: id, admin_id });
   },
 
   getAllCategoriesForUser: async ({ store_id, page = 1, limit = 10 } = {}) => {
     if (!store_id || !mongoose.Types.ObjectId.isValid(store_id)) {
       throw new Error("Valid store ID is required");
     }
+
+    const store = await Store.findById(store_id).select("vendor_id").lean();
+    if (!store) throw new Error("Store not found");
+    const vendor = await User.findById(store.vendor_id)
+      .select("admin_id")
+      .lean();
+    const adminId = vendor?.admin_id;
+    if (!adminId) throw new Error("Store is not available");
+
     const activeCategoryIds = await Product.distinct("category_id", {
       store_id: new mongoose.Types.ObjectId(store_id),
       status: "active",
@@ -369,7 +399,10 @@ export const CategoryService = {
       };
     }
 
-    const allCategories = await Category.find({ status: "active" })
+    const allCategories = await Category.find({
+      admin_id: adminId,
+      status: "active",
+    })
       .select("_id parent_id")
       .lean();
 
@@ -395,10 +428,12 @@ export const CategoryService = {
         {
           $match: {
             _id: { $in: relevantIds },
+            admin_id: adminId,
             parent_id: null,
             status: "active",
           },
         },
+
         { $sort: { display_order: 1 } },
         {
           $project: {
@@ -419,6 +454,7 @@ export const CategoryService = {
 
     const allRelevant = await Category.find({
       _id: { $in: relevantIds },
+      admin_id: adminId,
       status: "active",
     })
       .select("_id name parent_id category_image description display_order")
@@ -454,10 +490,8 @@ export const CategoryService = {
     return { data: tree, pagination };
   },
 
-  getLeafCategories: async ({ search = "" } = {}) => {
-    const filter = {
-      status: "active",
-    };
+  getLeafCategories: async (admin_id, { search = "" } = {}) => {
+    const filter = { admin_id: toId(admin_id, "admin ID"), status: "active" };
 
     if (search?.trim()) {
       filter.name = {
@@ -490,10 +524,11 @@ export const CategoryService = {
     return leafCategories;
   },
 
-  getAllCategoriesSelectList: async () => {
-    const allCategories = await Category.find({ status: "active" })
-      .select("_id name parent_id level category_type")
-      .lean();
+  getAllCategoriesSelectList: async (admin_id) => {
+    const allCategories = await Category.find({
+      admin_id: toId(admin_id, "admin ID"),
+      status: "active",
+    });
 
     const flatten = (parentId = null, depth = 0) => {
       return allCategories

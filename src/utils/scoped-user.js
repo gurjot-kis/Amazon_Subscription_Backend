@@ -33,17 +33,13 @@ export const findScopedUser = async ({
   return user;
 };
 
-export const findScopedVendor = ({
-  user_id,
-  admin_id,
-  lean = false,
-  select = null,
-}) =>
-  findScopedUser({
+export const findScopedVendor = ({ user_id, admin_id, ...rest }) => {
+  if (!admin_id) throw new Error("admin_id is required");
+  return findScopedUser({
     user_id,
     role: "Vendor",
     admin_id,
-    lean,
-    select,
+    ...rest,
     notFoundMessage: "Vendor not found",
   });
+};

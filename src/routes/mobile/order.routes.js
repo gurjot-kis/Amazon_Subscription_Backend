@@ -11,5 +11,9 @@ router.get("/", requireActiveStore, OrderController.listOrders);
 router.post("/place", requireActiveStore, OrderController.placeOrder);
 router.get("/:order_id", OrderController.getOrderById);
 router.patch("/:order_id/cancel", OrderController.cancelOrder);
-
+router.patch(
+  "/:order_id/cancel-pending",
+  requireActiveStore,
+  OrderController.cancelPendingOrder,
+);
 export default router;

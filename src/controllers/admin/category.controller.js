@@ -8,7 +8,7 @@ export const CategoryController = {
       const category_image = req.file
         ? `/uploads/categories/${req.file.filename}`
         : "";
-      const category = await CategoryService.createCategory({
+      const category = await CategoryService.createCategory(req.user._id, {
         name,
         category_type,
         description,
@@ -31,7 +31,7 @@ export const CategoryController = {
       const { page, limit, search, status, level, category_type } = req.query;
 
       const { data, pagination, maxLevel } =
-        await CategoryService.getAllCategoriesForAdmin({
+        await CategoryService.getAllCategoriesForAdmin(req.user._id, {
           page,
           limit,
           search,
@@ -54,7 +54,10 @@ export const CategoryController = {
   getLeafCategories: async (req, res, next) => {
     try {
       const { search } = req.query;
-      const categories = await CategoryService.getLeafCategories({ search });
+      const categories = await CategoryService.getLeafCategories(req.user._id, {
+        search,
+      });
+
       return sendSuccess(res, {
         message: "Leaf categories fetched successfully",
         data: categories,
@@ -66,7 +69,10 @@ export const CategoryController = {
 
   getCategoriesSelectList: async (req, res, next) => {
     try {
-      const categories = await CategoryService.getAllCategoriesSelectList();
+      const categories = await CategoryService.getAllCategoriesSelectList(
+        req.user._id,
+      );
+
       return sendSuccess(res, {
         message: "Categories fetched successfully",
         data: categories,
@@ -79,7 +85,7 @@ export const CategoryController = {
   getCategoryById: async (req, res, next) => {
     try {
       const { id } = req.params;
-      const category = await CategoryService.getCategoryById(id);
+      const category = await CategoryService.getCategoryById(req.user._id, id);
       return sendSuccess(res, {
         message: "Category fetched successfully",
         data: category,
@@ -92,12 +98,19 @@ export const CategoryController = {
   updateCategory: async (req, res, next) => {
     try {
       const { id } = req.params;
-      const { name, category_type, description, parent_id, is_featured, metadata } = req.body;
+      const {
+        name,
+        category_type,
+        description,
+        parent_id,
+        is_featured,
+        metadata,
+      } = req.body;
       const category_image = req.file
         ? `/uploads/categories/${req.file.filename}`
         : "";
 
-      const updated = await CategoryService.updateCategory(id, {
+      const updated = await CategoryService.updateCategory(req.user._id, id, {
         name,
         category_type,
         description,
@@ -119,7 +132,11 @@ export const CategoryController = {
   toggleCategoryStatus: async (req, res, next) => {
     try {
       const { id } = req.params;
-      const updated = await CategoryService.toggleCategoryStatus(id);
+      const updated = await CategoryService.toggleCategoryStatus(
+        req.user._id,
+        id,
+      );
+
       return sendSuccess(res, {
         message: `Category ${updated.status} successfully`,
         data: updated,
@@ -132,7 +149,7 @@ export const CategoryController = {
   deleteCategory: async (req, res, next) => {
     try {
       const { id } = req.params;
-      await CategoryService.deleteCategory(id);
+      await CategoryService.deleteCategory(req.user._id, id);
       return sendSuccess(res, {
         message: "Category deleted successfully",
         data: null,

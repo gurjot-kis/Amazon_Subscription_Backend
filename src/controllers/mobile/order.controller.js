@@ -8,6 +8,12 @@ const authId = (req) => {
   return id;
 };
 
+const activeStoreId = (req) => {
+  const id = req.activeStoreId;
+  if (!id) throw new AppError(400, "No active store selected");
+  return id;
+};
+
 const respondError = (res, err, fallbackMessage) => {
   if (err instanceof AppError) {
     return sendError(res, { code: err.statusCode, message: err.message });
@@ -25,12 +31,6 @@ const handle = (fallbackMessage, fn) => async (req, res) => {
   } catch (err) {
     return respondError(res, err, fallbackMessage);
   }
-};
-
-const activeStoreId = (req) => {
-  const id = req.activeStoreId;
-  if (!id) throw new AppError(400, "No active store selected");
-  return id;
 };
 
 export const OrderController = {
@@ -80,6 +80,24 @@ export const OrderController = {
     });
     return sendSuccess(res, { message: "Order cancelled successfully", data });
   }),
+
+  cancelPendingOrder: handle(
+    "Unable to cancel pending order",
+    async (req, res) => {
+      const data = await OrderService.cancelPendingOrderOnCartChange({
+        user_id: authId(req),
+        store_id: activeStoreId(req),
+        order_id: req.params?.order_id,
+      });
+
+      return sendSuccess(res, {
+        message: data.cancelled
+          ? "Previous pending order cancelled"
+          : "No cancellation needed",
+        data,
+      });
+    },
+  ),
 };
 
 export default OrderController;

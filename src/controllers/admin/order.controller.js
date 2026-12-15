@@ -4,7 +4,7 @@ import { sendSuccess } from "../../helpers/response.helper.js";
 export const OrderController = {
   getStoreOrderCounts: async (req, res, next) => {
     try {
-      const data = await OrderService.getStoreOrderCounts({
+      const data = await OrderService.getStoreOrderCounts(req.user._id, {
         search: req.query.search,
         vendor_id: req.query.vendor_id,
         page: req.query.page,
@@ -18,7 +18,7 @@ export const OrderController = {
 
   getVendorOrders: async (req, res, next) => {
     try {
-      const data = await OrderService.listOrdersByVendorForAdmin({
+      const data = await OrderService.listOrdersByVendorForAdmin(req.user._id, {
         vendor_id: req.params.vendor_id,
         store_id: req.query.store_id,
         status: req.query.status,
@@ -34,7 +34,8 @@ export const OrderController = {
 
   getVendorOrderById: async (req, res, next) => {
     try {
-      const data = await OrderService.getVendorOrderById({
+      const data = await OrderService.getVendorOrderByIdForAdmin({
+        admin_id: req.user._id,
         vendor_id: req.params.vendor_id,
         order_id: req.params.order_id,
       });

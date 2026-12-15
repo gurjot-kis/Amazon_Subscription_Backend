@@ -12,6 +12,6 @@ router.get(
   requireActiveStore,
   AppContentController.getStoreContactAndTimings,
 );
-router.get("/help", AppContentController.getActiveFaqs);
+router.get("/help", requireActiveStore, AppContentController.getActiveFaqs);
 
 export default router;

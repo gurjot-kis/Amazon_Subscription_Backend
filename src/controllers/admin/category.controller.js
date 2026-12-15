@@ -57,7 +57,6 @@ export const CategoryController = {
       const categories = await CategoryService.getLeafCategories(req.user._id, {
         search,
       });
-
       return sendSuccess(res, {
         message: "Leaf categories fetched successfully",
         data: categories,

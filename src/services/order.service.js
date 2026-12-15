@@ -384,6 +384,22 @@ const getVendorStores = async (vendorId) => {
   };
 };
 
+const assertVendorOfAdmin = async (admin_id, vendor_id) => {
+  const adminId = toObjectId(admin_id, "admin_id");
+  const vendorId = toObjectId(vendor_id, "vendor_id");
+
+  const vendor = await User.findOne({
+    _id: vendorId,
+    role: "Vendor",
+    admin_id: adminId,
+  })
+    .select("name profilePicture")
+    .lean()
+    .exec();
+  if (!vendor) throw new AppError(404, "Vendor not found");
+  return vendor;
+};
+
 const buildVendorOrderFilter = ({ scopedStoreIds, status, search }) => {
   const filter = {
     store_id: { $in: scopedStoreIds },
@@ -1025,13 +1041,25 @@ export const OrderService = {
     return mapOrder(order.data);
   },
 
-  getStoreOrderCounts: async ({ search, vendor_id, page, limit }) => {
+  getStoreOrderCounts: async (admin_id, { search, vendor_id, page, limit }) => {
     const pagination = parsePagination({ page, limit });
+    const adminId = toObjectId(admin_id, "admin_id");
 
-    const storeFilter = {};
+    const adminVendorIds = await User.find({
+      admin_id: adminId,
+      role: "Vendor",
+    }).distinct("_id");
+
+    const storeFilter = { vendor_id: { $in: adminVendorIds } };
+
     if (normalizeString(vendor_id)) {
-      storeFilter.vendor_id = toObjectId(vendor_id, "vendor_id");
+      const requested = toObjectId(vendor_id, "vendor_id");
+      if (!adminVendorIds.some((v) => v.equals(requested))) {
+        throw new AppError(404, "Vendor not found");
+      }
+      storeFilter.vendor_id = requested;
     }
+
     const term = normalizeString(search);
     if (term) storeFilter.store_name = new RegExp(escapeRegex(term), "i");
 
@@ -1100,25 +1128,17 @@ export const OrderService = {
     };
   },
 
-  listOrdersByVendorForAdmin: async ({
-    vendor_id,
-    store_id,
-    status,
-    search,
-    page,
-    limit,
-  }) => {
+  listOrdersByVendorForAdmin: async (
+    admin_id,
+    { vendor_id, store_id, status, search, page, limit },
+  ) => {
     if (!normalizeString(vendor_id)) {
       throw new AppError(400, "vendor_id is required");
     }
     const vendorId = toObjectId(vendor_id, "vendor_id");
     const pagination = parsePagination({ page, limit });
 
-    const vendor = await User.findById(vendorId)
-      .select("name profilePicture")
-      .lean()
-      .exec();
-    if (!vendor) throw new AppError(404, "Vendor not found");
+    const vendor = await assertVendorOfAdmin(admin_id, vendorId);
 
     const vendorInfo = {
       _id: idToString(vendor._id),
@@ -1149,6 +1169,11 @@ export const OrderService = {
       orders: result.orders.map((o) => mapVendorOrderListItem(o, storeMap)),
       pagination: result.pagination,
     };
+  },
+
+  getVendorOrderByIdForAdmin: async ({ admin_id, vendor_id, order_id }) => {
+    await assertVendorOfAdmin(admin_id, vendor_id);
+    return OrderService.getVendorOrderById({ vendor_id, order_id });
   },
 
   /* --------------------------------- Vendor -------------------------------- */

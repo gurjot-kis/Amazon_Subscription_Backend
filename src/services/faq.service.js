@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
 import Help from "../models/help.model.js";
+import Store from "../models/store.model.js";
+import User from "../models/user.model.js";
 import { paginateAggregate } from "./pagination.service.js";
 
 const validateFaq = ({ question, answer }) => {
@@ -29,13 +31,24 @@ const validateFaqId = (faqId) => {
   }
 };
 
-export const HelpService = {
-  createFaq: async (faqData) => {
-    const faq = validateFaq(faqData ?? {});
-    return await Help.create(faq);
-  },
+const toAdminId = (admin_id) => {
+  if (!mongoose.isValidObjectId(admin_id)) {
+    const error = new Error("Invalid admin ID");
+    error.statusCode = 400;
+    throw error;
+  }
+  return new mongoose.Types.ObjectId(admin_id);
+};
 
-  getAllFaqs: async ({ page = 1, limit = 10 } = {}) => {
+export const HelpService = {
+  createFaq: async (admin_id, faqData) => {
+    const adminId = toAdminId(admin_id);
+    const faq = validateFaq(faqData ?? {});
+    return await Help.create({ ...faq, admin_id: adminId });
+  },
+  getAllFaqs: async (admin_id, { page = 1, limit = 10 } = {}) => {
+    const adminId = toAdminId(admin_id);
+
     page = Number(page);
     limit = Number(limit);
 
@@ -54,6 +67,11 @@ export const HelpService = {
 
     const pipeline = [
       {
+        $match: {
+          admin_id: adminId,
+        },
+      },
+      {
         $sort: {
           createdAt: -1,
           _id: -1,
@@ -67,10 +85,13 @@ export const HelpService = {
     });
   },
 
-  getFaqById: async (faqId) => {
+  getFaqById: async (admin_id, faqId) => {
     validateFaqId(faqId);
 
-    const faq = await Help.findById(faqId).lean();
+    const faq = await Help.findOne({
+      _id: faqId,
+      admin_id: toAdminId(admin_id),
+    }).lean();
 
     if (!faq) {
       const error = new Error("FAQ not found");
@@ -81,13 +102,12 @@ export const HelpService = {
     return faq;
   },
 
-  updateFaq: async (faqId, faqData) => {
+  updateFaq: async (admin_id, faqId, faqData) => {
     validateFaqId(faqId);
-
     const faqFields = validateFaq(faqData ?? {});
 
-    const faq = await Help.findByIdAndUpdate(
-      faqId,
+    const faq = await Help.findOneAndUpdate(
+      { _id: faqId, admin_id: toAdminId(admin_id) },
       { $set: faqFields },
       { new: true, runValidators: true },
     );
@@ -101,10 +121,13 @@ export const HelpService = {
     return faq;
   },
 
-  toggleFaqStatus: async (faqId) => {
+  toggleFaqStatus: async (admin_id, faqId) => {
     validateFaqId(faqId);
 
-    const faq = await Help.findById(faqId);
+    const faq = await Help.findOne({
+      _id: faqId,
+      admin_id: toAdminId(admin_id),
+    });
 
     if (!faq) {
       const error = new Error("FAQ not found");
@@ -119,10 +142,13 @@ export const HelpService = {
     return faq;
   },
 
-  deleteFaq: async (faqId) => {
+  deleteFaq: async (admin_id, faqId) => {
     validateFaqId(faqId);
 
-    const faq = await Help.findByIdAndDelete(faqId);
+    const faq = await Help.findOneAndDelete({
+      _id: faqId,
+      admin_id: toAdminId(admin_id),
+    });
 
     if (!faq) {
       const error = new Error("FAQ not found");
@@ -133,8 +159,23 @@ export const HelpService = {
     return faq;
   },
 
-  getActiveFaqsForMobile: async () => {
-    return await Help.find({ status: "active" })
+  getActiveFaqsForMobile: async ({ store_id } = {}) => {
+    if (!mongoose.isValidObjectId(store_id)) {
+      const error = new Error("Valid store ID is required");
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const store = await Store.findById(store_id).select("vendor_id").lean();
+    const vendor =
+      store && (await User.findById(store.vendor_id).select("admin_id").lean());
+    if (!vendor?.admin_id) {
+      const error = new Error("Store is not available");
+      error.statusCode = 404;
+      throw error;
+    }
+
+    return await Help.find({ admin_id: vendor.admin_id, status: "active" })
       .select("question answer")
       .sort({ createdAt: -1, _id: -1 })
       .lean();

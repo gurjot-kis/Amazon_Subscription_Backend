@@ -13,7 +13,7 @@ export const HelpController = {
     try {
       const { page = 1, limit = 10 } = req.query;
 
-      const result = await HelpService.getAllFaqs({
+      const result = await HelpService.getAllFaqs(req.user._id, {
         page,
         limit,
       });
@@ -30,7 +30,7 @@ export const HelpController = {
 
   getFaqById: async (req, res) => {
     try {
-      const faq = await HelpService.getFaqById(req.params.faqId);
+      const faq = await HelpService.getFaqById(req.user._id, req.params.faqId);
 
       return sendSuccess(res, {
         message: "FAQ fetched successfully",
@@ -43,7 +43,7 @@ export const HelpController = {
 
   addFaq: async (req, res) => {
     try {
-      const faq = await HelpService.createFaq(req.body);
+      const faq = await HelpService.createFaq(req.user._id, req.body);
 
       return sendSuccess(res, {
         code: 201,
@@ -57,7 +57,11 @@ export const HelpController = {
 
   updateFaq: async (req, res) => {
     try {
-      const faq = await HelpService.updateFaq(req.params.faqId, req.body);
+      const faq = await HelpService.updateFaq(
+        req.user._id,
+        req.params.faqId,
+        req.body,
+      );
 
       return sendSuccess(res, {
         message: "FAQ updated successfully",
@@ -70,7 +74,10 @@ export const HelpController = {
 
   toggleFaqStatus: async (req, res) => {
     try {
-      const faq = await HelpService.toggleFaqStatus(req.params.faqId);
+      const faq = await HelpService.toggleFaqStatus(
+        req.user._id,
+        req.params.faqId,
+      );
 
       return sendSuccess(res, {
         message: `FAQ status updated to ${faq.status} successfully`,
@@ -83,8 +90,7 @@ export const HelpController = {
 
   deleteFaq: async (req, res) => {
     try {
-      const faq = await HelpService.deleteFaq(req.params.faqId);
-
+      const faq = await HelpService.deleteFaq(req.user._id, req.params.faqId);
       return sendSuccess(res, {
         message: "FAQ deleted successfully",
         data: faq,

@@ -12,6 +12,19 @@ const toId = (id, label = "ID") => {
   return new mongoose.Types.ObjectId(id);
 };
 
+const resolveAdminIdForUser = async (user_id) => {
+  const user = await User.findById(toId(user_id, "user ID"))
+    .select("role admin_id")
+    .lean();
+  if (!user) throw new Error("User not found");
+
+  if (user.role === "Vendor") {
+    if (!user.admin_id) throw new Error("No admin is linked to this account");
+    return user.admin_id;
+  }
+  return user._id;
+};
+
 export const CategoryService = {
   createCategory: async (
     admin_id,
@@ -490,8 +503,9 @@ export const CategoryService = {
     return { data: tree, pagination };
   },
 
-  getLeafCategories: async (admin_id, { search = "" } = {}) => {
-    const filter = { admin_id: toId(admin_id, "admin ID"), status: "active" };
+  getLeafCategories: async (user_id, { search = "" } = {}) => {
+    const adminId = await resolveAdminIdForUser(user_id);
+    const filter = { admin_id: adminId, status: "active" };
 
     if (search?.trim()) {
       filter.name = {

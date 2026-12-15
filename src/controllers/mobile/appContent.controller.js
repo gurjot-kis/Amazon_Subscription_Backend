@@ -21,7 +21,9 @@ export const AppContentController = {
 
   getActiveFaqs: async (req, res, next) => {
     try {
-      const faqs = await HelpService.getActiveFaqsForMobile();
+      const faqs = await HelpService.getActiveFaqsForMobile({
+        store_id: getStoreId(req),
+      });
 
       return sendSuccess(res, {
         message: "Active FAQs fetched successfully",

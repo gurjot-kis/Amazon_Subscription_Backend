@@ -39,9 +39,11 @@ const CartSettingsSchema = new mongoose.Schema(
       min: 0,
       default: 0,
     },
-    user_id: {
+    admin_id: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
+      required: true,
+      index: true,
     },
     role: {
       type: String,
@@ -62,6 +64,12 @@ const CartSettingsSchema = new mongoose.Schema(
     },
   },
   { timestamps: true },
+);
+
+CartSettingsSchema.index({ admin_id: 1, status: 1, updatedAt: -1 });
+CartSettingsSchema.index(
+  { admin_id: 1 },
+  { unique: true, partialFilterExpression: { status: "active" } },
 );
 
 const CartSettings = mongoose.model("CartSettings", CartSettingsSchema);

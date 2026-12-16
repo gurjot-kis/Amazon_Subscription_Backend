@@ -21,6 +21,13 @@ const VariantTypeSchema = new mongoose.Schema(
       enum: ["active", "inactive"],
       default: "active",
     },
+
+    admin_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
+    },
   },
   { timestamps: true, versionKey: false },
 );
@@ -35,9 +42,8 @@ VariantTypeSchema.pre("save", function () {
   }
 });
 
-VariantTypeSchema.index({ slug: 1 }, { unique: true });
-VariantTypeSchema.index({ status: 1 });
-VariantTypeSchema.index({ display_order: 1 });
+VariantTypeSchema.index({ admin_id: 1, slug: 1 }, { unique: true });
+VariantTypeSchema.index({ admin_id: 1, status: 1, display_order: 1 });
 
 const VariantType = mongoose.model("VariantType", VariantTypeSchema);
 

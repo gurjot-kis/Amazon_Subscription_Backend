@@ -5,6 +5,7 @@ import Store from "../models/store.model.js";
 import CartSettings from "../models/cart-settings.model.js";
 import ProductVariant from "../models/productVariant.model.js";
 import { AppError } from "../utils/AppError.js";
+import { resolveAdminIdForStore } from "../helpers/admin-scope.helper.js";
 
 const MAX_QTY_PER_ITEM = 10;
 
@@ -16,11 +17,16 @@ const DEFAULT_CART_SETTINGS = {
   small_cart_max_amount: 0,
 };
 
-export const getCartSettings = async (type = "Product") => {
+export const getCartSettings = async (storeId) => {
+  const adminId = await resolveAdminIdForStore(storeId);
+
   const settings = await CartSettings.findOne({
-    type,
+    admin_id: adminId,
     status: "active",
-  }).lean();
+  })
+    .sort({ updatedAt: -1 })
+    .lean();
+
   return { ...DEFAULT_CART_SETTINGS, ...(settings || {}) };
 };
 
@@ -170,7 +176,7 @@ export const CartService = {
           ],
         })
         .lean(),
-      getCartSettings("Product"),
+      getCartSettings(storeId),
     ]);
 
     if (!cart) return emptyCart;

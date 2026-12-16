@@ -468,13 +468,14 @@ export const OrderService = {
     const userId = toObjectId(user_id, "user_id");
     const storeId = toObjectId(store_id, "store_id");
     const addressId = toObjectId(address_id, "address_id");
+    console.log("addressId", addressId);
 
     const method = normalizeString(paymentMethod).toUpperCase() || "COD";
     if (!ALLOWED_PAYMENT_METHODS.includes(method)) {
       throw new AppError(400, "Unsupported payment method");
     }
 
-    const settings = await getCartSettings("Product");
+    const settings = await getCartSettings(storeId);
 
     const order = await runInTransaction(async (session) => {
       const [store, address, cart] = await Promise.all([

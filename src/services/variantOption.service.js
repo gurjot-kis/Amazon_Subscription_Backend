@@ -1,83 +1,105 @@
-import { Types } from "mongoose";
 import VariantOption from "../models/variantOption.model.js";
 import VariantType from "../models/variantType.model.js";
 import { paginateAggregate } from "./pagination.service.js";
+import { toObjectId } from "../utils/object-id.js";
+
+const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const exactRegex = (v) => new RegExp(`^${escapeRegex(String(v).trim())}$`, "i");
+
+const notFound = () => ({ code: 404, message: "Variant option not found" });
+const typeNotFound = () => ({ code: 404, message: "Variant type not found" });
+
+const getOwnedType = async (admin_id, variant_type_id) => {
+  const type = await VariantType.findOne({
+    _id: toObjectId(variant_type_id, "variant type ID"),
+    admin_id: toObjectId(admin_id, "admin_id"),
+  });
+  if (!type) throw typeNotFound();
+  return type;
+};
+
+const getAdminTypeIds = (admin_id) =>
+  VariantType.find({ admin_id: toObjectId(admin_id, "admin_id") }).distinct(
+    "_id",
+  );
+
+const ownedOptionFilter = async (admin_id, id) => ({
+  _id: toObjectId(id, "variant option ID"),
+  variant_type_id: { $in: await getAdminTypeIds(admin_id) },
+});
+
+const metaToObject = (meta) =>
+  meta instanceof Map
+    ? Object.fromEntries(meta)
+    : meta && typeof meta === "object"
+      ? meta
+      : {};
 
 export const VariantOptionService = {
-  createVariantOptionService: async (data) => {
+  createVariantOptionService: async (admin_id, data = {}) => {
     const { variant_type_id, value, label, meta } = data;
-
-    const variantType = await VariantType.findById(variant_type_id);
-    if (!variantType) {
-      throw { code: 404, message: "Variant type not found" };
+    if (!value || !String(value).trim()) {
+      throw { code: 400, message: "Value is required" };
     }
+    const cleanValue = String(value).trim();
 
-    const existing = await VariantOption.findOne({
-      variant_type_id,
-      value: { $regex: new RegExp(`^${value}$`, "i") },
+    const variantType = await getOwnedType(admin_id, variant_type_id);
+
+    const existing = await VariantOption.exists({
+      variant_type_id: variantType._id,
+      value: exactRegex(cleanValue),
     });
-
     if (existing) {
       throw {
         code: 409,
-        message: `Option "${value}" already exists under this variant type`,
+        message: `Option "${cleanValue}" already exists under this variant type`,
       };
     }
 
-    const lastOption = await VariantOption.findOne({ variant_type_id })
+    const last = await VariantOption.findOne({
+      variant_type_id: variantType._id,
+    })
       .sort({ display_order: -1 })
-      .select("display_order");
-
-    const display_order = lastOption ? lastOption.display_order + 1 : 1;
-
-    const metaMap =
-      meta && typeof meta === "object"
-        ? new Map(Object.entries(meta))
-        : new Map();
+      .select("display_order")
+      .lean();
 
     const variantOption = await VariantOption.create({
-      variant_type_id,
-      value,
-      label: label || value,
-      display_order,
-      meta: metaMap,
+      variant_type_id: variantType._id,
+      value: cleanValue,
+      label: label || cleanValue,
+      display_order: last ? last.display_order + 1 : 1,
+      meta:
+        meta && typeof meta === "object"
+          ? new Map(Object.entries(meta))
+          : new Map(),
     });
 
     await variantOption.populate("variant_type_id", "name slug");
 
     const result = variantOption.toObject();
-    result.meta = Object.fromEntries(variantOption.meta || new Map());
-
+    result.meta = metaToObject(variantOption.meta);
     return result;
   },
 
-  getAllVariantOptionsService: async (query) => {
+  getAllVariantOptionsService: async (admin_id, query = {}) => {
     const { page = 1, limit = 10, status, search, variant_type_id } = query;
 
-    const filter = {};
-
-    if (status) {
-      filter.status = status;
-    }
+    const adminTypeIds = await getAdminTypeIds(admin_id);
+    const filter = { variant_type_id: { $in: adminTypeIds } };
 
     if (variant_type_id) {
-      filter.variant_type_id = new Types.ObjectId(variant_type_id);
+      const requested = toObjectId(variant_type_id, "variant type ID");
+      if (!adminTypeIds.some((t) => t.equals(requested))) throw typeNotFound();
+      filter.variant_type_id = requested;
     }
-
+    if (status) filter.status = status;
     if (search) {
-      filter.$or = [
-        { value: { $regex: search, $options: "i" } },
-        { label: { $regex: search, $options: "i" } },
-      ];
+      const rx = { $regex: escapeRegex(search), $options: "i" };
+      filter.$or = [{ value: rx }, { label: rx }];
     }
-
-    const pageNumber = Number(page);
-    const limitNumber = Number(limit);
 
     const pipeline = [
-      {
-        $match: filter,
-      },
+      { $match: filter },
       {
         $lookup: {
           from: "varianttypes",
@@ -87,10 +109,7 @@ export const VariantOptionService = {
         },
       },
       {
-        $unwind: {
-          path: "$variant_type_id",
-          preserveNullAndEmptyArrays: true,
-        },
+        $unwind: { path: "$variant_type_id", preserveNullAndEmptyArrays: true },
       },
       {
         $project: {
@@ -109,57 +128,38 @@ export const VariantOptionService = {
           updatedAt: 1,
         },
       },
-      {
-        $sort: {
-          createdAt: -1,
-        },
-      },
+      { $sort: { createdAt: -1 } },
     ];
 
     const result = await paginateAggregate(VariantOption, pipeline, {
-      page: pageNumber,
-      limit: limitNumber,
+      page: Number(page),
+      limit: Number(limit),
     });
 
     result.data = result.data.map((item) => ({
       ...item,
-      meta:
-        item.meta instanceof Map
-          ? Object.fromEntries(item.meta)
-          : item.meta && typeof item.meta === "object"
-            ? item.meta
-            : {},
+      meta: metaToObject(item.meta),
     }));
-
     return result;
   },
 
-  getVariantOptionByIdService: async (id) => {
-    const variantOption = await VariantOption.findById(id).populate(
-      "variant_type_id",
-      "name slug",
-    );
-
-    if (!variantOption) {
-      throw { code: 404, message: "Variant option not found" };
-    }
-
+  getVariantOptionByIdService: async (admin_id, id) => {
+    const variantOption = await VariantOption.findOne(
+      await ownedOptionFilter(admin_id, id),
+    ).populate("variant_type_id", "name slug");
+    if (!variantOption) throw notFound();
     return variantOption;
   },
 
-  getVariantOptionsByTypeService: async (variantTypeId, query) => {
-    const { status } = query;
+  getVariantOptionsByTypeService: async (
+    admin_id,
+    variantTypeId,
+    query = {},
+  ) => {
+    const variantType = await getOwnedType(admin_id, variantTypeId);
 
-    const variantType = await VariantType.findById(variantTypeId);
-    if (!variantType) {
-      throw { code: 404, message: "Variant type not found" };
-    }
-
-    const filter = { variant_type_id: variantTypeId };
-
-    if (status) {
-      filter.status = status;
-    }
+    const filter = { variant_type_id: variantType._id };
+    if (query.status) filter.status = query.status;
 
     const variantOptions = await VariantOption.find(filter)
       .sort({ display_order: 1 })
@@ -168,78 +168,67 @@ export const VariantOptionService = {
     return { variantType, variantOptions };
   },
 
-  updateVariantOptionService: async (id, data) => {
+  updateVariantOptionService: async (admin_id, id, data = {}) => {
     const { value, label, display_order, meta } = data;
+    const filter = await ownedOptionFilter(admin_id, id);
 
-    const existing = await VariantOption.findById(id);
-    if (!existing) {
-      throw { code: 404, message: "Variant option not found" };
-    }
-
-    if (value) {
-      const duplicate = await VariantOption.findOne({
-        _id: { $ne: id },
-        variant_type_id: existing.variant_type_id,
-        value: { $regex: new RegExp(`^${value}$`, "i") },
-      });
-
-      if (duplicate) {
-        throw {
-          code: 409,
-          message: `Option "${value}" already exists under this variant type`,
-        };
-      }
-    }
+    const existing = await VariantOption.findOne(filter);
+    if (!existing) throw notFound();
 
     const updateFields = {};
 
-    if (value) updateFields.value = value;
+    if (value) {
+      const cleanValue = String(value).trim();
+      const dup = await VariantOption.exists({
+        _id: { $ne: existing._id },
+        variant_type_id: existing.variant_type_id,
+        value: exactRegex(cleanValue),
+      });
+      if (dup) {
+        throw {
+          code: 409,
+          message: `Option "${cleanValue}" already exists under this variant type`,
+        };
+      }
+      updateFields.value = cleanValue;
+    }
     if (label) updateFields.label = label;
     if (display_order) updateFields.display_order = display_order;
-
     if (meta && typeof meta === "object") {
       updateFields.meta = new Map(Object.entries(meta));
     }
 
-    const updated = await VariantOption.findByIdAndUpdate(
-      id,
+    const updated = await VariantOption.findOneAndUpdate(
+      { _id: existing._id },
       { $set: updateFields },
       { new: true, runValidators: true },
     ).populate("variant_type_id", "name slug");
 
     const result = updated.toObject();
-    result.meta = Object.fromEntries(updated.meta || new Map());
-
+    result.meta = metaToObject(updated.meta);
     return result;
   },
 
-  updateVariantOptionStatusService: async (id) => {
-    const existing = await VariantOption.findById(id);
+  updateVariantOptionStatusService: async (admin_id, id) => {
+    const existing = await VariantOption.findOne(
+      await ownedOptionFilter(admin_id, id),
+    ).select("status");
+    if (!existing) throw notFound();
 
-    if (!existing) {
-      throw { code: 404, message: "Variant option not found" };
-    }
-
-    const newStatus = existing.status === "active" ? "inactive" : "active";
-
-    const updated = await VariantOption.findByIdAndUpdate(
-      id,
-      { $set: { status: newStatus } },
+    return VariantOption.findByIdAndUpdate(
+      existing._id,
+      {
+        $set: { status: existing.status === "active" ? "inactive" : "active" },
+      },
       { new: true },
     ).populate("variant_type_id", "name slug");
-
-    return updated;
   },
 
-  deleteVariantOptionService: async (id) => {
-    const existing = await VariantOption.findById(id);
-
-    if (!existing) {
-      throw { code: 404, message: "Variant option not found" };
-    }
-
-    await VariantOption.findByIdAndDelete(id);
-
+  deleteVariantOptionService: async (admin_id, id) => {
+    const result = await VariantOption.deleteOne(
+      await ownedOptionFilter(admin_id, id),
+    );
+    if (result.deletedCount === 0) throw notFound();
     return true;
   },
 };

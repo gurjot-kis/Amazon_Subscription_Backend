@@ -1,14 +1,7 @@
 import { CartSettingsService } from "../../services/cart-settings.service.js";
 import { ROLES } from "../../middlewares/role.middleware.js";
 import { sendSuccess, sendError } from "../../helpers/response.helper.js";
-
-const applyVendorScope = (req, target) => {
-  if (req.user?.role === ROLES.VENDOR) {
-    target.user_id = req.user.user_id;
-    target.role = ROLES.VENDOR;
-  }
-  return target;
-};
+import { resolveAdminId } from "../../helpers/admin-scope.helper.js";
 
 const handleError = (res, err, fallbackMessage) =>
   sendError(res, {
@@ -19,9 +12,11 @@ const handleError = (res, err, fallbackMessage) =>
 export const CartSettingsController = {
   createCartSettings: async (req, res) => {
     try {
-      const payload = applyVendorScope(req, { ...(req.body || {}) });
-      // status comes from body ("active" | "inactive"), defaults to "active" in service
-      const data = await CartSettingsService.createCartSettings(payload);
+      const adminId = resolveAdminId(req);
+      const data = await CartSettingsService.createCartSettings(
+        adminId,
+        req.body,
+      );
 
       return sendSuccess(res, {
         code: 201,
@@ -35,11 +30,12 @@ export const CartSettingsController = {
 
   listCartSettings: async (req, res) => {
     try {
-      const { page, limit, user_id, role, status } = req.query || {};
-      const query = applyVendorScope(req, { page, limit, user_id, role, status });
-
-      const { items, pagination } =
-        await CartSettingsService.listCartSettings(query);
+      const adminId = resolveAdminId(req);
+      const { page, limit, status } = req.query || {};
+      const { items, pagination } = await CartSettingsService.listCartSettings(
+        adminId,
+        { page, limit, status },
+      );
 
       return sendSuccess(res, {
         code: 200,
@@ -49,20 +45,20 @@ export const CartSettingsController = {
       });
     } catch (err) {
       console.error("listCartSettings error:", err);
-      return sendError(res, { code: 500, message: "Unable to fetch cart settings" });
+      return sendError(res, {
+        code: 500,
+        message: "Unable to fetch cart settings",
+      });
     }
   },
 
   getCartSettingsById: async (req, res) => {
     try {
-      const { id } = req.params || {};
-      const query = applyVendorScope(req, {
-        _id: id,
-        user_id: req.query?.user_id,
-        role: req.query?.role,
-      });
-
-      const data = await CartSettingsService.getCartSettingsById(query);
+      const adminId = resolveAdminId(req);
+      const data = await CartSettingsService.getCartSettingsById(
+        adminId,
+        req.params.id,
+      );
 
       return sendSuccess(res, {
         code: 200,
@@ -76,14 +72,12 @@ export const CartSettingsController = {
 
   updateCartSettings: async (req, res) => {
     try {
-      const { id } = req.params || {};
-      const payload = applyVendorScope(req, { ...(req.body || {}) });
-      // status can be updated via PATCH body alongside other fields
-
-      const data = await CartSettingsService.updateCartSettings({
-        _id: id,
-        ...payload,
-      });
+      const adminId = resolveAdminId(req);
+      const data = await CartSettingsService.updateCartSettings(
+        adminId,
+        req.params.id,
+        req.body,
+      );
 
       return sendSuccess(res, {
         code: 200,
@@ -97,11 +91,11 @@ export const CartSettingsController = {
 
   toggleCartSettingsStatus: async (req, res) => {
     try {
-      const { id } = req.params || {};
-      const query = applyVendorScope(req, { _id: id });
-
-      const data = await CartSettingsService.toggleCartSettingsStatus(query);
-
+      const adminId = resolveAdminId(req);
+      const data = await CartSettingsService.toggleCartSettingsStatus(
+        adminId,
+        req.params.id,
+      );
       return sendSuccess(res, {
         code: 200,
         message: `Cart settings ${data.status === "active" ? "activated" : "deactivated"} successfully`,
@@ -114,14 +108,11 @@ export const CartSettingsController = {
 
   deleteCartSettings: async (req, res) => {
     try {
-      const { id } = req.params || {};
-      const query = applyVendorScope(req, {
-        _id: id,
-        user_id: req.query?.user_id,
-        role: req.query?.role,
-      });
-
-      const data = await CartSettingsService.deleteCartSettings(query);
+      const adminId = resolveAdminId(req);
+      const data = await CartSettingsService.deleteCartSettings(
+        adminId,
+        req.params.id,
+      );
 
       return sendSuccess(res, {
         code: 200,

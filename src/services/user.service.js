@@ -7,6 +7,10 @@ import Order from "../models/order.model.js";
 import { mapUserStatus, parseUserStatus } from "../utils/user-status.js";
 import sendEmail from "../utils/email.js";
 import sendTwilioSms from "../utils/twilio-sms.js";
+import { toObjectId } from "../utils/object-id.js";
+import { AppError } from "../utils/AppError.js";
+import Store from "../models/store.model.js";
+import { request } from "express";
 
 const normalizeName = (value) => String(value).trim();
 const normalizeEmail = (value) => String(value).trim().toLowerCase();
@@ -15,24 +19,8 @@ const normalizeUserId = (value) =>
     .trim()
     .replace(/^:/, "");
 
+const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const digitsOnly = (v) => String(v || "").replace(/\D/g, "");
-
-const phoneToE164 = (rawPhone) => {
-  const d = digitsOnly(rawPhone);
-  const cc = String(process.env.TWILIO_DEFAULT_COUNTRY_CODE || "91").replace(
-    /\D/g,
-    "",
-  );
-  if (!d) return "";
-  if (
-    String(rawPhone || "")
-      .trim()
-      .startsWith("+")
-  )
-    return `+${d}`;
-  if (d.length === 10) return `+${cc}${d}`;
-  return `+${d}`;
-};
 
 const buildUserResponse = (user) => ({
   user_id: user.user_id,
@@ -76,16 +64,41 @@ const parseLongitude = (value) => {
   return n;
 };
 
+const getScopedStoreIds = async (requester_id) => {
+  const requester = await User.findById(toObjectId(requester_id, "user_id"))
+    .select("role")
+    .lean()
+    .exec();
+  if (!requester) throw new AppError(404, "User not found");
+  if (requester.role === "Vendor") {
+    return Store.find({ vendor_id: requester._id }).distinct("_id");
+  }
+
+  if (requester.role === "SuperAdmin") {
+    const vendorIds = await User.find({
+      admin_id: requester._id,
+      role: "Vendor",
+    }).distinct("_id");
+    return Store.find({ vendor_id: { $in: vendorIds } }).distinct("_id");
+  }
+
+  throw new AppError(403, "Forbidden");
+};
+
 export const UserService = {
-  getUsers: async ({ page = 1, limit = 10, search = "", status } = {}) => {
+  getUsers: async (
+    requester_id,
+    { page = 1, limit = 10, search = "", status } = {},
+  ) => {
     const parsedPage = Math.max(1, parseInt(page, 10) || 1);
     const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
     const skip = (parsedPage - 1) * parsedLimit;
 
-    const filter = { role: "User" };
+    const storeIds = await getScopedStoreIds(requester_id);
+    const filter = { role: "User", "stores.store_id": { $in: storeIds } };
 
     if (search && String(search).trim()) {
-      const regex = new RegExp(String(search).trim(), "i");
+      const regex = new RegExp(escapeRegex(String(search).trim()), "i");
       filter.$or = [{ name: regex }, { email: regex }];
     }
 
@@ -338,7 +351,7 @@ export const UserService = {
     return buildUserResponse(user);
   },
 
-  updateUserStatus: async ({ user_id, status }) => {
+  updateUserStatus: async ({ requester_id, user_id, status }) => {
     if (!user_id) {
       throw new Error("user_id is required");
     }
@@ -348,10 +361,12 @@ export const UserService = {
     }
 
     const parsedStatus = parseUserStatus(status);
+    const storeIds = await getScopedStoreIds(requester_id);
 
     const user = await User.findOne({
       user_id: String(user_id).trim(),
       role: "User",
+      "stores.store_id": { $in: storeIds },
     }).exec();
 
     if (!user) {
@@ -359,7 +374,6 @@ export const UserService = {
     }
 
     user.status = parsedStatus;
-
     await user.save();
 
     return buildUserResponse(user);

@@ -7,6 +7,9 @@ import { sendEmail } from "../utils/email.js";
 import { sendTwilioSms } from "../utils/twilio-sms.js";
 import { assertUserCanLogin, mapUserStatus } from "../utils/user-status.js";
 import EmailVerification from "../models/email-verification.model.js";
+import { AppError } from "../utils/AppError.js";
+import { resolveAdminIdForStore } from "../helpers/admin-scope.helper.js";
+import { toObjectId } from "../utils/object-id.js";
 
 const OTP_TTL_MS = 10 * 60 * 1000; // OTP valid for 10 min
 const VERIFIED_TTL_MS = 30 * 60 * 1000; // after verifying, user has 30 min to finish signup
@@ -211,10 +214,14 @@ export const AuthService = {
     phone,
     countryCode,
     address,
+    store_id,
   }) => {
     if (!email || !password || !fullName) {
       throw new Error("Email, password, and fullName are required");
     }
+    if (!store_id) throw new AppError(400, "store_id is required");
+
+    await resolveAdminIdForStore(store_id);
 
     const normalizedEmail = String(email).trim().toLowerCase();
     const normalizedFullName = String(fullName).trim();
@@ -249,6 +256,7 @@ export const AuthService = {
       countryCode: countryCode ? String(countryCode).trim() : "+91",
       address: address ? String(address) : "",
       role: "User",
+      stores: [{ store_id: toObjectId(store_id, "store_id") }],
       passwordHash,
     });
 

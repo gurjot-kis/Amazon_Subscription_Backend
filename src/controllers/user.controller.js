@@ -15,7 +15,7 @@ export const UserController = {
   getUsers: async (req, res) => {
     try {
       const { page, limit, search, status } = req.query;
-      const { users, pagination } = await UserService.getUsers({
+      const { users, pagination } = await UserService.getUsers(req.user._id, {
         page,
         limit,
         search,
@@ -237,12 +237,13 @@ export const UserController = {
     }
   },
 
-  updateUserStatusByAdmin: async (req, res) => {
+  updateUserStatus: async (req, res) => {
     try {
       const { user_id } = req.params || {};
       const { status } = req.body || {};
 
       const data = await UserService.updateUserStatus({
+        requester_id: req.user._id,
         user_id,
         status,
       });
@@ -255,28 +256,9 @@ export const UserController = {
       });
     } catch (err) {
       const message = err?.message || "User status update failed";
-
-      if (message === "User not found") {
-        return sendError(res, {
-          code: 404,
-          message,
-        });
-      }
-
-      if (
-        message === "status is required" ||
-        message === "status must be 0 or 1"
-      ) {
-        return sendError(res, {
-          code: 400,
-          message,
-        });
-      }
-
-      return sendError(res, {
-        code: 400,
-        message,
-      });
+      if (err?.statusCode) return sendError(res, err.statusCode, message);
+      if (message === "User not found") return sendError(res, 404, message);
+      return sendError(res, 400, message);
     }
   },
 };

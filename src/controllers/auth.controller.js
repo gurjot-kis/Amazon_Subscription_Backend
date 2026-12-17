@@ -22,28 +22,6 @@ const buildFailureResponse = (res, code, message) => {
   });
 };
 
-const getPhoneFromRequest = (req) => {
-  let body = req.body;
-
-  if (typeof body === "string" && body.trim()) {
-    try {
-      body = JSON.parse(body);
-    } catch {
-      body = {};
-    }
-  }
-
-  if (!body || typeof body !== "object") {
-    body = {};
-  }
-
-  const fromBody =
-    body.phone ?? body.mobile ?? body.phone_number ?? body.phoneNumber ?? "";
-  const fromQuery = req.query?.phone ?? req.query?.mobile ?? "";
-
-  return String(fromBody || fromQuery || "").trim();
-};
-
 const getOtpFromRequest = (req) => {
   let body = req.body;
   if (typeof body === "string" && body.trim()) {
@@ -98,8 +76,15 @@ const getPhoneAndCountryCodeFromRequest = (req) => {
 export const AuthController = {
   signup: async (req, res) => {
     try {
-      const { email, password, fullName, phone, countryCode, address } =
-        req.body || {};
+      const {
+        email,
+        password,
+        fullName,
+        phone,
+        countryCode,
+        address,
+        store_id,
+      } = req.body || {};
 
       const data = await AuthService.signup({
         email,
@@ -108,6 +93,7 @@ export const AuthController = {
         phone,
         countryCode,
         address,
+        store_id,
       });
 
       return sendSuccess(res, {

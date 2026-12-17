@@ -703,6 +703,11 @@ export const StoreService = {
       throw new Error("Store not found or is not available");
     }
 
+    await User.updateOne(
+      { _id: userId, role: "User", "stores.store_id": { $ne: store._id } },
+      { $push: { stores: { store_id: store._id, joined_at: new Date() } } },
+    );
+
     const updatedUser = await User.findByIdAndUpdate(
       userId,
       {

@@ -36,6 +36,22 @@ const UserSchema = new mongoose.Schema(
       default: "User",
       index: true,
     },
+
+    stores: {
+      type: [
+        {
+          _id: false,
+          store_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "Store",
+            required: true,
+          },
+          joined_at: { type: Date, default: Date.now },
+        },
+      ],
+      default: undefined,
+    },
+
     admin_id: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -102,7 +118,15 @@ const UserSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+
 UserSchema.index({ _id: 1, isDeleted: 1, status: 1 });
+UserSchema.index({ "stores.store_id": 1 });
+
+UserSchema.pre("validate", function () {
+  if (this.role !== "User" && this.stores !== undefined) {
+    this.stores = undefined;
+  }
+});
 
 const User = mongoose.model("User", UserSchema);
 

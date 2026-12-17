@@ -15,7 +15,7 @@ router.patch(
 router.get(
   "/users",
   authMiddleware,
-  authorizeRoles(ROLES.SUPER_ADMIN),
+  authorizeRoles(ROLES.SUPER_ADMIN, ROLES.VENDOR),
   UserController.getUsers,
 );
 
@@ -38,8 +38,8 @@ router.get(
 router.patch(
   "/users/:user_id/status",
   authMiddleware,
-  authorizeRoles(ROLES.SUPER_ADMIN),
-  UserController.updateUserStatusByAdmin,
+  authorizeRoles(ROLES.SUPER_ADMIN, ROLES.VENDOR),
+  UserController.updateUserStatus,
 );
 
 router.put(

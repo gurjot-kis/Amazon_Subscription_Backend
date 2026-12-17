@@ -51,7 +51,9 @@ export const WalletController = {
   getQuickTopupAmounts: handle(
     "Unable to fetch wallet quick top-up amounts",
     async (req, res) => {
-      const result = await WalletService.getWalletQuickTopupAmounts();
+      const result = await WalletService.getWalletQuickTopupAmounts({
+        user_id: authId(req),
+      });
 
       return sendSuccess(res, {
         message: "Wallet quick top-up amounts fetched successfully",

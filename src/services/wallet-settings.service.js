@@ -1,26 +1,40 @@
 import mongoose from "mongoose";
 import WalletSettings from "../models/walletSettings.model.js";
 import { paginateAggregate } from "./pagination.service.js";
+import { toObjectId } from "../utils/object-id.js";
 
-//Helper functions
-const validateId = (id) => {
-  if (!mongoose.Types.ObjectId.isValid(id)) {
-    const error = new Error("Invalid wallet settings ID");
-    error.statusCode = 400;
-    throw error;
+const ALLOWED_FIELDS = [
+  "enabled",
+  "min_topup",
+  "max_topup",
+  "max_balance",
+  "quick_topup_amounts",
+];
+
+const pickFields = (payload = {}) => {
+  const out = {};
+  for (const f of ALLOWED_FIELDS) {
+    if (payload[f] !== undefined) out[f] = payload[f];
   }
+  return out;
 };
+
+const ownedFilter = (admin_id, id) => ({
+  _id: toObjectId(id, "wallet settings ID"),
+  admin_id: toObjectId(admin_id, "admin_id"),
+});
+
+const notFound = () => new AppError(404, "Wallet settings not found");
 
 const validateAmounts = (data) => {
   const min = data.min_topup;
   const max = data.max_topup;
 
   if (min !== undefined && max !== undefined && min > max) {
-    const error = new Error(
+    throw new AppError(
+      400,
       "Minimum top-up amount cannot be greater than maximum top-up amount",
     );
-    error.statusCode = 400;
-    throw error;
   }
 
   if (
@@ -32,19 +46,31 @@ const validateAmounts = (data) => {
         amount > (max ?? 1000000),
     )
   ) {
-    const error = new Error(
+    throw new AppError(
+      400,
       "Quick top-up amounts must be integers within the allowed top-up range",
     );
-    error.statusCode = 400;
-    throw error;
   }
 };
 
+const rethrowDuplicate = (err) => {
+  if (err?.code === 11000) {
+    throw new AppError(
+      409,
+      "Another setting was set as default at the same time. Please try again",
+    );
+  }
+  throw err;
+};
+
 export const WalletSettingsService = {
-  getWalletSettings: async () => {
+  getWalletSettings: async (admin_id) => {
+    const adminId = toObjectId(admin_id);
+    const filter = { admin_id: adminId, is_default: true };
+
     try {
       return await WalletSettings.findOneAndUpdate(
-        { key: "default" },
+        filter,
         { $setOnInsert: { key: "default" } },
         { upsert: true, new: true, setDefaultsOnInsert: true },
       )
@@ -59,25 +85,32 @@ export const WalletSettingsService = {
   },
 
   //Admin panel functions
-  createWalletSettings: async (payload) => {
+  createWalletSettings: async (admin_id, payload) => {
+    const adminId = toObjectId(admin_id, "admin_id");
+    const fields = pickFields(payload);
     validateAmounts(payload);
 
-    const settings = await WalletSettings.create({
-      ...payload,
-      key: `wallet_${new mongoose.Types.ObjectId()}`,
+    const hasDefault = await WalletSettings.exists({
+      admin_id: adminId,
+      is_default: true,
     });
 
-    return settings.toObject();
+    try {
+      const settings = await WalletSettings.create({
+        ...fields,
+        admin_id: adminId,
+        is_default: !hasDefault,
+      });
+      return settings.toObject();
+    } catch (err) {
+      return rethrowDuplicate(err);
+    }
   },
 
-  getAllWalletSettings: async ({ page = 1, limit = 10 } = {}) => {
+  getAllWalletSettings: async (admin_id, { page = 1, limit = 10 } = {}) => {
     const pipeline = [
-      {
-        $sort: {
-          key: 1,
-          createdAt: -1,
-        },
-      },
+      { $match: { admin_id: toObjectId(admin_id, "admin_id") } },
+      { $sort: { is_default: -1, createdAt: -1 } },
     ];
 
     return await paginateAggregate(WalletSettings, pipeline, {
@@ -86,50 +119,24 @@ export const WalletSettingsService = {
     });
   },
 
-  getWalletSettingsById: async (id) => {
-    validateId(id);
-
-    const settings = await WalletSettings.findById(id).lean().exec();
-    if (!settings) {
-      const error = new Error("Wallet settings not found");
-      error.statusCode = 404;
-      throw error;
-    }
-
+  getWalletSettingsById: async (admin_id, id) => {
+    const settings = await WalletSettings.findOne(ownedFilter(admin_id, id))
+      .lean()
+      .exec();
+    if (!settings) throw notFound();
     return settings;
   },
 
-  updateWalletSettings: async (id, payload) => {
-    validateId(id);
-
-    const allowedFields = [
-      "enabled",
-      "min_topup",
-      "max_topup",
-      "max_balance",
-      "quick_topup_amounts",
-    ];
-
-    const updateData = {};
-
-    allowedFields.forEach((field) => {
-      if (payload[field] !== undefined) {
-        updateData[field] = payload[field];
-      }
-    });
+  updateWalletSettings: async (admin_id, id, payload = {}) => {
+    const filter = ownedFilter(admin_id, id);
+    const updateData = pickFields(payload);
 
     if (!Object.keys(updateData).length) {
-      const error = new Error("No valid fields provided for update");
-      error.statusCode = 400;
-      throw error;
+      throw new AppError(400, "No valid fields provided for update");
     }
 
-    const existing = await WalletSettings.findById(id).lean().exec();
-    if (!existing) {
-      const error = new Error("Wallet settings not found");
-      error.statusCode = 404;
-      throw error;
-    }
+    const existing = await WalletSettings.findOne(filter).lean().exec();
+    if (!existing) throw notFound();
 
     validateAmounts({
       min_topup: updateData.min_topup ?? existing.min_topup,
@@ -138,89 +145,65 @@ export const WalletSettingsService = {
         updateData.quick_topup_amounts ?? existing.quick_topup_amounts,
     });
 
-    const updated = await WalletSettings.findByIdAndUpdate(
-      id,
+    return WalletSettings.findOneAndUpdate(
+      filter,
       { $set: updateData },
-      {
-        new: true,
-        runValidators: true,
-      },
-    )
-      .lean()
-      .exec();
-
-    return updated;
-  },
-
-  deleteWalletSettings: async (id) => {
-    validateId(id);
-
-    const settings = await WalletSettings.findById(id).lean().exec();
-    if (!settings) {
-      const error = new Error("Wallet settings not found");
-      error.statusCode = 404;
-      throw error;
-    }
-    if (settings.key === "default") {
-      const error = new Error(
-        "Default wallet settings cannot be deleted. Set another configuration as default first.",
-      );
-      error.statusCode = 400;
-      throw error;
-    }
-
-    await WalletSettings.findByIdAndDelete(id);
-
-    return true;
-  },
-
-  setDefaultWalletSettings: async (id) => {
-    validateId(id);
-
-    const settings = await WalletSettings.findById(id).lean().exec();
-    if (!settings) {
-      const error = new Error("Wallet settings not found");
-      error.statusCode = 404;
-      throw error;
-    }
-    if (settings.key === "default") {
-      return settings;
-    }
-
-    const currentDefault = await WalletSettings.findOne({ key: "default" });
-    if (currentDefault) {
-      currentDefault.key = `wallet_${new mongoose.Types.ObjectId()}`;
-      await currentDefault.save();
-    }
-
-    const updated = await WalletSettings.findByIdAndUpdate(
-      id,
-      { $set: { key: "default" } },
       { new: true, runValidators: true },
     )
       .lean()
       .exec();
-
-    return updated;
   },
 
-  toggleWalletSettingsStatus: async (id) => {
-    validateId(id);
+  deleteWalletSettings: async (admin_id, id) => {
+    const filter = ownedFilter(admin_id, id);
+    const settings = await WalletSettings.findOne(filter).lean().exec();
+    if (!settings) throw notFound();
 
-    const settings = await WalletSettings.findById(id);
-    if (!settings) {
-      const error = new Error("Wallet settings not found");
-      error.statusCode = 404;
-      throw error;
+    if (settings.is_default) {
+      throw new AppError(
+        400,
+        "Default wallet settings cannot be deleted. Set another configuration as default first.",
+      );
     }
 
-    settings.enabled = !settings.enabled;
-
-    await settings.save();
-
-    return settings.toObject();
+    await WalletSettings.deleteOne(filter);
+    return true;
   },
 
+  setDefaultWalletSettings: async (admin_id, id) => {
+    const filter = ownedFilter(admin_id, id);
+    const settings = await WalletSettings.findOne(filter).lean().exec();
+    if (!settings) throw notFound();
+    if (settings.is_default) return settings;
+
+    // Unset the current default first, then set the new one
+    // (the unique index allows only one default per admin)
+    await WalletSettings.updateMany(
+      { admin_id: filter.admin_id, is_default: true },
+      { $set: { is_default: false } },
+    );
+
+    try {
+      return await WalletSettings.findOneAndUpdate(
+        filter,
+        { $set: { is_default: true } },
+        { new: true, runValidators: true },
+      )
+        .lean()
+        .exec();
+    } catch (err) {
+      return rethrowDuplicate(err);
+    }
+  },
+
+  toggleWalletSettingsStatus: async (admin_id, id) => {
+    const settings = await WalletSettings.findOne(ownedFilter(admin_id, id));
+    if (!settings) throw notFound();
+
+    settings.enabled = !settings.enabled;
+    await settings.save();
+    return settings.toObject();
+  },
 };
 
 export default WalletSettingsService;

@@ -1,3 +1,4 @@
+import { resolveAdminIdForCustomer } from "../helpers/admin-scope.helper.js";
 import Wallet from "../models/wallet.model.js";
 import WalletTransaction, {
   WALLET_TXN_SOURCES,
@@ -250,8 +251,9 @@ export const WalletService = {
     };
   },
 
-  getWalletQuickTopupAmounts: async () => {
-    const settings = await WalletSettingsService.getWalletSettings();
+  getWalletQuickTopupAmounts: async ({ user_id }) => {
+    const adminId = await resolveAdminIdForCustomer(user_id);
+    const settings = await WalletSettingsService.getWalletSettings(adminId);
     if (!settings.enabled) {
       const error = new Error("Wallet is currently disabled");
       error.statusCode = 400;

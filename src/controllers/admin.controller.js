@@ -81,11 +81,7 @@ export const AdminController = {
       });
     } catch (err) {
       const message = err?.message || "Unable to fetch dashboard data";
-
-      return sendError(res, {
-        code: 500,
-        message,
-      });
+      return sendError(res, err?.statusCode || 500, message);
     }
   },
 };

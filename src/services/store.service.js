@@ -295,7 +295,7 @@ export const StoreService = {
         { $match: match },
         { $sort: { is_default: -1, createdAt: -1 } },
         STORE_DEFAULTS_STAGE,
-        { $limit: 1 },
+        // { $limit: 1 },
       ],
       { page, limit },
     );
@@ -470,13 +470,13 @@ export const StoreService = {
   },
 
   getMyActiveStoresList: async (vendor_id) => {
-    const store = await Store.findOne({ vendor_id, status: "active" })
-      .select("_id store_name store_logo delivery_time")
+    return Store.find({ vendor_id, status: "active" })
+      .select("_id store_name store_logo")
       .sort({ is_default: -1, store_name: 1 })
       .collation({ locale: "en", strength: 2 })
       .lean();
 
-    return store ? [withStoreDefaults(store)] : [];
+    // return store ? [withStoreDefaults(store)] : [];
   },
 
   // ═════════════════════════ ADMIN ═════════════════════════

@@ -63,3 +63,15 @@ export const resolveAdminIdForStore = async (store_id) => {
 
   return vendor.admin_id;
 };
+
+export const resolveAdminIdForCustomer = async (user_id) => {
+  const user = await User.findById(toObjectId(user_id, "user_id"))
+    .select("active_store_id")
+    .lean()
+    .exec();
+  if (!user) throw new AppError(404, "User not found");
+  if (!user.active_store_id) {
+    throw new AppError(400, "Please select a store first");
+  }
+  return resolveAdminIdForStore(user.active_store_id);
+};

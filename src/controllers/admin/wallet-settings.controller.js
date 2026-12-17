@@ -1,10 +1,15 @@
 import WalletSettingsService from "../../services/wallet-settings.service.js";
 import { sendSuccess, sendError } from "../../helpers/response.helper.js";
+import { resolveAdminId } from "../../helpers/admin-scope.helper.js";
 
 export const WalletSettingsController = {
   create: async (req, res) => {
     try {
-      const result = await WalletSettingsService.createWalletSettings(req.body);
+      const adminId = resolveAdminId(req);
+      const result = await WalletSettingsService.createWalletSettings(
+        adminId,
+        req.body,
+      );
 
       return sendSuccess(res, {
         code: 201,
@@ -22,9 +27,10 @@ export const WalletSettingsController = {
 
   getAll: async (req, res) => {
     try {
+      const adminId = resolveAdminId(req);
       const { page = 1, limit = 10 } = req.query;
 
-      const result = await WalletSettingsService.getAllWalletSettings({
+      const result = await WalletSettingsService.getAllWalletSettings(adminId, {
         page: Number(page),
         limit: Number(limit),
       });
@@ -45,7 +51,9 @@ export const WalletSettingsController = {
 
   getById: async (req, res) => {
     try {
+      const adminId = resolveAdminId(req);
       const result = await WalletSettingsService.getWalletSettingsById(
+        adminId,
         req.params.id,
       );
 
@@ -64,7 +72,9 @@ export const WalletSettingsController = {
 
   update: async (req, res) => {
     try {
+      const adminId = resolveAdminId(req);
       const result = await WalletSettingsService.updateWalletSettings(
+        adminId,
         req.params.id,
         req.body,
       );
@@ -84,7 +94,8 @@ export const WalletSettingsController = {
 
   delete: async (req, res) => {
     try {
-      await WalletSettingsService.deleteWalletSettings(req.params.id);
+      const adminId = resolveAdminId(req);
+      await WalletSettingsService.deleteWalletSettings(adminId, req.params.id);
 
       return sendSuccess(res, {
         message: "Wallet settings deleted successfully",
@@ -101,7 +112,9 @@ export const WalletSettingsController = {
 
   setDefault: async (req, res) => {
     try {
+      const adminId = resolveAdminId(req);
       const result = await WalletSettingsService.setDefaultWalletSettings(
+        adminId,
         req.params.id,
       );
 
@@ -120,7 +133,9 @@ export const WalletSettingsController = {
 
   toggleStatus: async (req, res) => {
     try {
+      const adminId = resolveAdminId(req);
       const result = await WalletSettingsService.toggleWalletSettingsStatus(
+        adminId,
         req.params.id,
       );
 

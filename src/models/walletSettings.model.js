@@ -9,7 +9,13 @@ const isInt = {
 
 const WalletSettingsSchema = new Schema(
   {
-    key: { type: String, default: "default", unique: true },
+    admin_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
+    },
+    is_default: { type: Boolean, default: false },
     enabled: { type: Boolean, default: true },
     min_topup: { type: Number, default: 1000, min: 100, validate: isInt }, // ₹10
     max_topup: { type: Number, default: 500000, min: 100, validate: isInt }, // ₹5,000 per topup
@@ -27,6 +33,13 @@ const WalletSettingsSchema = new Schema(
   },
   { timestamps: true, versionKey: false },
 );
+
+// Only one default per admin
+WalletSettingsSchema.index(
+  { admin_id: 1 },
+  { unique: true, partialFilterExpression: { is_default: true } },
+);
+WalletSettingsSchema.index({ admin_id: 1, createdAt: -1 });
 
 const WalletSettings = mongoose.model("WalletSettings", WalletSettingsSchema);
 

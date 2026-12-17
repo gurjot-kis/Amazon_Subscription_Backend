@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import User from "../models/user.model.js";
 import Product from "../models/product.model.js";
 import Order from "../models/order.model.js";
+import Store from "../models/store.model.js";
 import { mapUserStatus, parseUserStatus } from "../utils/user-status.js";
 import { toObjectId } from "../utils/object-id.js";
 
@@ -121,19 +122,33 @@ export const AdminService = {
     return buildAdminResponse(admin);
   },
 
-  getDashboardData: async () => {
+  getDashboardData: async (admin_id) => {
+    const adminId = toObjectId(admin_id, "admin_id");
+
+    // This admin's stores: admin -> vendors -> stores
+    const vendorIds = await User.find({
+      admin_id: adminId,
+      role: "Vendor",
+    }).distinct("_id");
+    const storeIds = await Store.find({
+      vendor_id: { $in: vendorIds },
+    }).distinct("_id");
+
+    // aggregate does not auto-cast, but storeIds are already real ObjectIds
     const [totalUsers, totalProducts, totalOrders, earningResult] =
       await Promise.all([
         User.countDocuments({
           role: "User",
+          "stores.store_id": { $in: storeIds },
         }),
 
-        Product.countDocuments(),
-        Order.countDocuments(),
+        Product.countDocuments({ store_id: { $in: storeIds } }),
+        Order.countDocuments({ store_id: { $in: storeIds } }),
 
         Order.aggregate([
           {
             $match: {
+              store_id: { $in: storeIds },
               paymentReceived: 1,
               status: { $ne: "cancelled" },
             },
@@ -141,9 +156,7 @@ export const AdminService = {
           {
             $group: {
               _id: null,
-              totalEarning: {
-                $sum: "$grandTotal",
-              },
+              totalEarning: { $sum: "$grandTotal" },
             },
           },
         ]),

@@ -5,6 +5,7 @@ import RazorpayService from "./razorpay.service.js";
 import WalletService from "./wallet.service.js";
 import WalletSettingsService from "./wallet-settings.service.js";
 import { runInTransaction } from "../utils/transaction.js";
+import { resolveAdminIdForCustomer } from "../helpers/admin-scope.helper.js";
 
 const idToString = (value) => (value == null ? null : String(value));
 
@@ -84,7 +85,8 @@ export const WalletTopupService = {
     const userId = toObjectId(user_id, "user_id");
     const paise = rupeesToPaise(amount);
 
-    const settings = await WalletSettingsService.getWalletSettings();
+    const adminId = await resolveAdminIdForCustomer(userId);
+    const settings = await WalletSettingsService.getWalletSettings(adminId);
     if (!settings.enabled) throw new AppError(403, "Wallet is not available");
     if (paise < settings.min_topup) {
       throw new AppError(400, `Minimum top-up is ₹${settings.min_topup / 100}`);

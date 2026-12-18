@@ -8,6 +8,7 @@ import CouponUsage from "../models/coupon-usage.model.js";
 import { AppError } from "../utils/AppError.js";
 import { paginateAggregate } from "./pagination.service.js";
 import { toObjectId } from "../utils/object-id.js";
+import { resolveAdminIdForStore } from "../helpers/admin-scope.helper.js";
 
 const normalizeString = (value) =>
   value === undefined || value === null ? "" : String(value).trim();
@@ -65,9 +66,24 @@ const resolveId = (value) => {
   return id;
 };
 
-const buildFilter = (id, vendor_id) => {
+const buildAdminMatch = async (admin_id) => {
+  const adminObjectId = toObjectId(admin_id, "admin_id");
+  const vendors = await User.find({ role: "Vendor", admin_id: adminObjectId })
+    .select("_id")
+    .lean();
+
+  return {
+    $or: [
+      { created_by: adminObjectId },
+      { vendor_id: { $in: vendors.map((v) => v._id) } },
+    ],
+  };
+};
+
+const buildFilter = async (id, { vendor_id, admin_id } = {}) => {
   const filter = { _id: id };
   if (vendor_id) filter.vendor_id = vendor_id;
+  if (admin_id) Object.assign(filter, await buildAdminMatch(admin_id));
   return filter;
 };
 
@@ -173,6 +189,16 @@ const validateCouponForUser = async ({
     throw new AppError(400, "Coupon usage limit reached");
   }
 
+  if (!coupon.vendor_id) {
+    if (!store_id || !mongoose.Types.ObjectId.isValid(store_id)) {
+      throw new AppError(400, "A valid store_id is required for this coupon");
+    }
+    const adminId = await resolveAdminIdForStore(store_id);
+    if (String(coupon.created_by) !== String(adminId)) {
+      throw new AppError(400, "Coupon is not valid for this store");
+    }
+  }
+
   if (coupon.scope === "store" || coupon.vendor_id) {
     if (!store_id || !mongoose.Types.ObjectId.isValid(store_id)) {
       throw new AppError(400, "A valid store_id is required for this coupon");
@@ -204,8 +230,6 @@ const validateCouponForUser = async ({
       "You have already used this coupon the maximum number of times",
     );
   }
-
-  console.log("amount <><>", amount);
 
   if (amount < coupon.min_order_amount) {
     throw new AppError(
@@ -404,6 +428,7 @@ export const CouponService = {
     status: statusFilter,
     scope: scopeFilter,
     vendor_id: vendorIdFilter,
+    admin_id: adminIdFilter,
     store_id: storeIdFilter,
     created_by_role: roleFilter,
     withTotal = true,
@@ -425,6 +450,9 @@ export const CouponService = {
     if (vendorIdFilter)
       match.vendor_id = toObjectId(vendorIdFilter, "vendor_id");
     if (storeIdFilter) match.store_ids = toObjectId(storeIdFilter, "store_id");
+    if (adminIdFilter) {
+      Object.assign(match, await buildAdminMatch(adminIdFilter));
+    }
     if (roleFilter != null && normalizeString(roleFilter) !== "") {
       match.created_by_role = normalizeString(roleFilter);
     }
@@ -490,8 +518,10 @@ export const CouponService = {
     return { items: data, pagination };
   },
 
-  getCouponById: async ({ id, vendor_id }) => {
-    const doc = await Coupon.findOne(buildFilter(resolveId(id), vendor_id))
+  getCouponById: async ({ id, vendor_id, admin_id }) => {
+    const doc = await Coupon.findOne(
+      await buildFilter(resolveId(id), { vendor_id, admin_id }),
+    )
       .select(selectPublicFields)
       .lean()
       .exec();
@@ -503,6 +533,7 @@ export const CouponService = {
   updateCoupon: async ({
     id,
     vendor_id,
+    admin_id,
     new_vendor_id,
     code,
     title,
@@ -520,7 +551,7 @@ export const CouponService = {
     status,
   }) => {
     const doc = await Coupon.findOne(
-      buildFilter(resolveId(id), vendor_id),
+      await buildFilter(resolveId(id), { vendor_id, admin_id }),
     ).exec();
     if (!doc) throw new Error("Coupon not found");
 
@@ -654,9 +685,11 @@ export const CouponService = {
     return toCouponResponse(doc);
   },
 
-  deleteCoupon: async ({ id, vendor_id }) => {
+  deleteCoupon: async ({ id, vendor_id, admin_id }) => {
     const couponId = resolveId(id);
-    const doc = await Coupon.findOneAndDelete(buildFilter(couponId, vendor_id));
+    const doc = await Coupon.findOneAndDelete(
+      await buildFilter(couponId, { vendor_id, admin_id }),
+    );
     if (!doc) throw new Error("Coupon not found");
     removeStoredFile(doc.website_image);
     removeStoredFile(doc.mobile_image);
@@ -664,9 +697,9 @@ export const CouponService = {
     return { _id: couponId };
   },
 
-  toggleCouponStatus: async ({ id, vendor_id }) => {
+  toggleCouponStatus: async ({ id, vendor_id, admin_id }) => {
     const doc = await Coupon.findOne(
-      buildFilter(resolveId(id), vendor_id),
+      await buildFilter(resolveId(id), { vendor_id, admin_id }),
     ).exec();
     if (!doc) throw new Error("Coupon not found");
     doc.status = doc.status === 1 ? 0 : 1;
@@ -679,7 +712,13 @@ export const CouponService = {
     };
   },
 
-  updateCouponImage: async ({ id, vendor_id, image_type, coupon_image }) => {
+  updateCouponImage: async ({
+    id,
+    vendor_id,
+    admin_id,
+    image_type,
+    coupon_image,
+  }) => {
     if (!coupon_image) throw new Error("coupon_image file is required");
 
     const type = normalizeString(image_type).toLowerCase();
@@ -688,7 +727,7 @@ export const CouponService = {
     }
 
     const doc = await Coupon.findOne(
-      buildFilter(resolveId(id), vendor_id),
+      await buildFilter(resolveId(id), { vendor_id, admin_id }),
     ).exec();
     if (!doc) throw new Error("Coupon not found");
 
@@ -782,22 +821,26 @@ export const CouponService = {
       throw new AppError(400, "order_amount must be a non-negative number");
     }
 
-    // Admin coupons (no vendor) apply to every store
-    const ownerConditions = [{ vendor_id: null }];
+    // ===== CHANGED PART STARTS =====
+    if (!store_id || !mongoose.Types.ObjectId.isValid(store_id)) {
+      throw new AppError(400, "Valid store_id is required");
+    }
 
-    // Vendor coupons need a store to be matched against
-    if (store_id) {
-      if (!mongoose.Types.ObjectId.isValid(store_id)) {
-        throw new AppError(400, "Invalid store_id");
-      }
-      const store = await Store.findById(store_id).select("vendor_id").lean();
-      if (!store) throw new AppError(404, "Store not found");
+    const store = await Store.findById(store_id).select("vendor_id").lean();
+    if (!store) throw new AppError(404, "Store not found");
 
-      ownerConditions.push({
+    const adminId = await resolveAdminIdForStore(store_id);
+
+    const ownerConditions = [
+      // admin coupons: only the admin who owns this store
+      { vendor_id: null, created_by: adminId },
+      // vendor coupons: only this store's vendor
+      {
         vendor_id: store.vendor_id,
         $or: [{ scope: "global" }, { store_ids: store_id }],
-      });
-    }
+      },
+    ];
+    // ===== CHANGED PART ENDS =====
 
     const now = new Date();
 
@@ -820,6 +863,7 @@ export const CouponService = {
       .sort({ min_order_amount: -1, createdAt: -1 })
       .lean();
 
+    // everything below is unchanged
     if (coupons.length === 0) return [];
 
     const usage = await CouponUsage.aggregate([

@@ -62,7 +62,7 @@ export const CustomerCouponController = {
 
   getAvailableCoupons: handle("Unable to fetch coupons", async (req, res) => {
     const userId = authId(req);
-    const storeId = req.activeStoreId || null;
+    const storeId = activeStoreId(req);
 
     const cart = await CartService.getCart(userId, storeId);
     if (cart.items.length === 0) throw new AppError(400, "Cart is empty");

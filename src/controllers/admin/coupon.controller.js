@@ -1,6 +1,7 @@
 import fs from "fs";
 import { sendSuccess } from "../../helpers/response.helper.js";
 import { CouponService } from "../../services/coupon.service.js";
+import { resolveAdminId } from "../../helpers/admin-scope.helper.js";
 
 const sendError = (res, code, message) => {
   return res.status(code).json({
@@ -53,6 +54,7 @@ export const CouponController = {
         vendor_id,
         store_id,
         created_by_role,
+        admin_id: resolveAdminId(req),
       });
 
       return sendSuccess(res, {
@@ -68,7 +70,10 @@ export const CouponController = {
   getCouponById: async (req, res, next) => {
     try {
       const { id } = req.params || {};
-      const data = await CouponService.getCouponById({ id });
+      const data = await CouponService.getCouponById({
+        id,
+        admin_id: resolveAdminId(req),
+      });
       return sendSuccess(res, {
         message: "Coupon fetched successfully",
         data,
@@ -87,6 +92,7 @@ export const CouponController = {
         id,
         ...rest,
         new_vendor_id,
+        admin_id: resolveAdminId(req),
       });
       return sendSuccess(res, {
         message: "Coupon updated successfully",
@@ -100,7 +106,10 @@ export const CouponController = {
   deleteCoupon: async (req, res, next) => {
     try {
       const { id } = req.params || {};
-      const data = await CouponService.deleteCoupon({ id });
+      const data = await CouponService.deleteCoupon({
+        id,
+        admin_id: resolveAdminId(req),
+      });
       return sendSuccess(res, {
         message: "Coupon deleted successfully",
         data,
@@ -113,7 +122,10 @@ export const CouponController = {
   toggleStatus: async (req, res, next) => {
     try {
       const { id } = req.params || {};
-      const data = await CouponService.toggleCouponStatus({ id });
+      const data = await CouponService.toggleCouponStatus({
+        id,
+        admin_id: resolveAdminId(req),
+      });
       return sendSuccess(res, {
         message: `Coupon ${data.status === 1 ? "activated" : "deactivated"} successfully`,
         data,
@@ -133,6 +145,7 @@ export const CouponController = {
         id: req.params.id,
         image_type: req.body?.coupon_image_type,
         coupon_image,
+        admin_id: resolveAdminId(req),
       });
 
       return sendSuccess(res, {

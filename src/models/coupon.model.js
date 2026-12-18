@@ -117,6 +117,7 @@ CouponSchema.index({ store_ids: 1, createdAt: -1 });
 CouponSchema.index({ created_by_role: 1, createdAt: -1 });
 CouponSchema.index({ status: 1, start_date: 1, end_date: 1 });
 CouponSchema.index({ title: "text", description: "text" });
+CouponSchema.index({ created_by: 1, createdAt: -1 });
 
 const Coupon = mongoose.model("Coupon", CouponSchema);
 

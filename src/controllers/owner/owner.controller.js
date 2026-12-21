@@ -90,6 +90,20 @@ export const OwnerController = {
       });
     }
   },
+
+  getOwnerDashboardData: async (req, res) => {
+    try {
+      const data = await OwnerService.getOwnerDashboardData();
+
+      return sendSuccess(res, {
+        message: "Owner dashboard data fetched successfully",
+        data,
+      });
+    } catch (err) {
+      const message = err?.message || "Unable to fetch dashboard data";
+      return sendError(res, err?.statusCode || 500, message);
+    }
+  },
 };
 
 export default OwnerController;

@@ -149,6 +149,26 @@ export const OwnerService = {
 
     return buildOwnerResponse(owner);
   },
+
+  getOwnerDashboardData: async () => {
+    const now = new Date();
+    const adminFilter = { role: "SuperAdmin", isDeleted: { $ne: true } };
+
+    const [totalAdmins, subscribedAdmins] = await Promise.all([
+      User.countDocuments(adminFilter),
+      User.countDocuments({
+        ...adminFilter,
+        isSubscribed: true,
+        subscriptionExpiresAt: { $gt: now },
+      }),
+    ]);
+
+    return {
+      totalAdmins,
+      subscribedAdmins,
+      unsubscribedAdmins: totalAdmins - subscribedAdmins,
+    };
+  },
 };
 
 export default OwnerService;

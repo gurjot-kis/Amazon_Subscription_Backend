@@ -12,4 +12,6 @@ router
   .get(OwnerController.getProfile)
   .patch(uploadOwnerProfilePicture, OwnerController.updateProfile);
 
+router.get("/dashboard", OwnerController.getOwnerDashboardData);
+
 export default router;

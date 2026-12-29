@@ -124,6 +124,15 @@ export const uploadPackageIcons = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
 }).any();
 
+export const uploadThemeImages = multer({
+  storage: createStorage("themes"),
+  fileFilter,
+  limits: { fileSize: 5 * 1024 * 1024 },
+}).fields([
+  { name: "logo", maxCount: 1 },
+  { name: "login_banner", maxCount: 1 },
+]);
+
 const ensureDir = (dirPath) => {
   if (!fs.existsSync(dirPath)) {
     fs.mkdirSync(dirPath, { recursive: true });

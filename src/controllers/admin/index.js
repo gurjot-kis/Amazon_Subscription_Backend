@@ -11,6 +11,7 @@ import FaqController from "./faq.controller.js";
 import WalletSettingsController from "./wallet-settings.controller.js";
 import OrderController from "./order.controller.js";
 import SubscriptionController from "./subscription.controller.js";
+import StoreThemeController from "./storeTheme.controller.js";
 
 export {
   CategoryController,
@@ -26,4 +27,5 @@ export {
   WalletSettingsController,
   OrderController,
   SubscriptionController,
+  StoreThemeController,
 };

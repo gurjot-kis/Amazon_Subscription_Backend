@@ -5,6 +5,7 @@ import ProductRoutes from "./product.routes.js";
 import CouponRoutes from "./coupon.routes.js";
 import OrderRoutes from "./order.routes.js";
 import BannerRoutes from "./banner.routes.js";
+import StoreThems from "./storeTheme.routes.js";
 
 const router = express.Router();
 router.use(VendorProfileRoutes);
@@ -13,5 +14,6 @@ router.use("/product", ProductRoutes);
 router.use("/coupon", CouponRoutes);
 router.use(OrderRoutes);
 router.use("/banner", BannerRoutes);
+router.use("/theme", StoreThems);
 
 export default router;

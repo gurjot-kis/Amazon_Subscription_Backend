@@ -12,6 +12,7 @@ import FaqRoutes from "./faq.routes.js";
 import WalletSettingsRoutes from "./wallet-settings.routes.js";
 import OrderRoutes from "./order.routes.js";
 import SubscriptionRoutes from "./subscription.routes.js";
+import StoreThems from "./storeTheme.routes.js";
 
 const router = express.Router();
 
@@ -28,5 +29,6 @@ router.use("/faq", FaqRoutes);
 router.use("/wallet-settings", WalletSettingsRoutes);
 router.use("/order", OrderRoutes);
 router.use("/subscription", SubscriptionRoutes);
+router.use("/theme", StoreThems);
 
 export default router;

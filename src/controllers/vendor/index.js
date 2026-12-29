@@ -4,6 +4,7 @@ import ProductController from "./product.controller.js";
 import CouponController from "./coupon.controller.js";
 import OrderController from "./order.controller.js";
 import BannerController from "./banner.controller.js";
+import StoreThemeController from "./storeTheme.controller.js";
 
 export {
   VendorController,
@@ -12,4 +13,5 @@ export {
   CouponController,
   OrderController,
   BannerController,
+  StoreThemeController,
 };
